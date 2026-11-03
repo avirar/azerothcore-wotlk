@@ -268,13 +268,14 @@ namespace
     // Tile-only A*. The offline baker does not have a Map, so the search uses
     // the baked navigability/clearance intervals and samples every edge.
     bool FindPath(TileCache& cache, Node const& start, Node const& goal, bool air, float step,
-                  std::vector<Point>& out)
+                  std::vector<Point>& out, Point const* startSnap = nullptr,
+                  Point const* goalSnap = nullptr)
     {
-        Point startPoint{start.x, start.y, start.z};
-        Point goalPoint{goal.x, goal.y, goal.z};
+        Point startPoint = startSnap ? *startSnap : Point{start.x, start.y, start.z};
+        Point goalPoint = goalSnap ? *goalSnap : Point{goal.x, goal.y, goal.z};
         float const snapStep = air ? std::max(step, 2.0f) : std::max(1.0f, step * 0.5f);
-        if (!SnapToNavigable(cache, start.map, startPoint, air, snapStep) ||
-            !SnapToNavigable(cache, start.map, goalPoint, air, snapStep))
+        if ((!startSnap && !SnapToNavigable(cache, start.map, startPoint, air, snapStep)) ||
+            (!goalSnap && !SnapToNavigable(cache, start.map, goalPoint, air, snapStep)))
         {
             if (gVerbose)
                 std::cerr << "snap failed " << start.id << "->" << goal.id << " air=" << air
@@ -716,6 +717,33 @@ int main(int argc, char** argv)
             if (air && map != 530 && map != 571)
                 continue;
 
+            // For swim, precompute which nodes have navigable water nearby.
+            // Pairs with neither endpoint in water are surface crossings we do
+            // not bake.
+            std::vector<char> waterNode;
+            std::vector<Point> waterSnap;
+            if (!air)
+            {
+                TileCache waterCache(options);
+                waterNode.assign(mapNodes.size(), 0);
+                waterSnap.resize(mapNodes.size());
+                uint32 waterCount = 0;
+                for (size_t i = 0; i < mapNodes.size(); ++i)
+                {
+                    Node const& node = mapNodes[i];
+                    Point probe{node.x, node.y, node.z};
+                    if (SnapToNavigable(waterCache, map, probe, false, 2.0f))
+                    {
+                        waterNode[i] = 1;
+                        waterSnap[i] = probe;
+                        ++waterCount;
+                    }
+                }
+                std::cout << "water map " << map << ": " << waterCount << "/" << mapNodes.size()
+                          << " nodes near water\n";
+                std::cout.flush();
+            }
+
             std::cout << MediumName(type) << " map " << map << ": scanning " << mapNodes.size()
                       << " nodes, " << mapNodes.size() * mapNodes.size() << " ordered pairs\n";
             std::cout.flush();
@@ -742,6 +770,8 @@ int main(int argc, char** argv)
                                 limitReached = true;
                                 break;
                             }
+                            if (!air && (!waterNode[a] || !waterNode[b]))
+                                continue;
                             Node const& start = mapNodes[a];
                             Node const& goal = mapNodes[b];
                             float const dist = Distance(Point{start.x, start.y, start.z},
@@ -750,7 +780,9 @@ int main(int argc, char** argv)
                                 continue;
 
                             std::vector<Point> points;
-                            if (FindPath(cache, start, goal, air, step, points))
+                            Point const* startSnap = (!air && waterNode[a]) ? &waterSnap[a] : nullptr;
+                            Point const* goalSnap = (!air && waterNode[b]) ? &waterSnap[b] : nullptr;
+                            if (FindPath(cache, start, goal, air, step, points, startSnap, goalSnap))
                             {
                                 Result r;
                                 r.type = type;
