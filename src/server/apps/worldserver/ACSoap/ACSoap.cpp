@@ -30,6 +30,15 @@ void ACSoapThread(std::string const& host, uint16 port)
     soap_set_imode(&soap, SOAP_C_UTFSTRING);
     soap_set_omode(&soap, SOAP_C_UTFSTRING);
 
+    // A client (e.g. the telemetry viewer) can drop the connection while a
+    // large response is still in flight; without MSG_NOSIGNAL the resulting
+    // SIGPIPE would kill the worldserver where it is only a failed send the
+    // gSOAP layer reports as SOAP_EOF. The flag is a Linux one: on Windows
+    // send() never raises SIGPIPE.
+#ifdef MSG_NOSIGNAL
+    soap.socket_flags = MSG_NOSIGNAL;
+#endif
+
     // check every 3 seconds if world ended
     soap.accept_timeout = 3;
     soap.recv_timeout = 5;
