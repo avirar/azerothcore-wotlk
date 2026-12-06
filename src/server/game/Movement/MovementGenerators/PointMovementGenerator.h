@@ -69,6 +69,7 @@ private:
     bool _stalled{};
     bool _hasBeenStalled{};
     std::optional<int32> _pauseTime;
+    bool _pathUnavailable{};
 };
 
 class AssistanceMovementGenerator : public PointMovementGenerator<Creature>

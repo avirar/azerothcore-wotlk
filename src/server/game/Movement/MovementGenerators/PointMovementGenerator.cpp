@@ -32,6 +32,7 @@ void PointMovementGenerator<T>::DoInitialize(T* unit)
     _stalled = false;
     _hasBeenStalled = false;
     _pauseTime.reset();
+    _pathUnavailable = false;
 
     if (unit->HasUnitState(UNIT_STATE_NOT_MOVE) || unit->IsMovementPreventedByCasting())
     {
@@ -66,6 +67,16 @@ void PointMovementGenerator<T>::DoInitialize(T* unit)
         {
             m_precomputedPath = path.GetPath();
             init.MovebyPath(m_precomputedPath);
+        }
+        else if (!result || (path.GetPathType() & PATHFIND_NOPATH))
+        {
+            // No usable route (navmesh failed and dynamic-crossing validation refused the
+            // straight line): a blind spline would let units without client-side collision
+            // fly through floors, walls and decks. Stand still; the caller re-plans.
+            // (Chase/Follow generators stop on path failure the same way.)
+            _pathUnavailable = true;
+            unit->StopMoving();
+            return;
         }
         else
         {
@@ -113,6 +124,9 @@ template<class T>
 bool PointMovementGenerator<T>::DoUpdate(T* unit, uint32 diff)
 {
     if (!unit)
+        return false;
+
+    if (_pathUnavailable)
         return false;
 
     if (unit->IsMovementPreventedByCasting())
