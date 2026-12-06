@@ -24,6 +24,7 @@
 #include "Map.h"
 #include "Metric.h"
 #include "Player.h"
+#include "World.h"
 #include "WorldSession.h"
 
 // Blades Edge Arena Ropes normalization
@@ -122,6 +123,13 @@ namespace
 
         return snapped;
     }
+
+    // Dynamic-collision crossing fallback (Pathfinder.DynamicCrossing): sampling geometry used
+    // to validate a straight-line route over ground that only dynamic game object collision
+    // provides (runtime-deployed bridges, trapdoors, ramps the baked navmesh never saw).
+    constexpr float DYNAMIC_CROSSING_STEP = 0.5f;        // horizontal sample spacing, yards
+    constexpr float DYNAMIC_CROSSING_PROBE_DIST = 6.0f;  // ground probe reach below its start, yards
+    constexpr float DYNAMIC_CROSSING_MAX_STEP = 1.0f;    // largest ground delta between samples, yards
 }
 
  ////////////////// PathGenerator //////////////////
@@ -183,6 +191,29 @@ bool PathGenerator::CalculatePath(float x, float y, float z, float destX, float 
     UpdateFilter();
 
     BuildPolyPath(start, dest);
+
+    uint32 const polyType = _type;
+
+    // The navmesh never saw runtime-deployed geometry either: a routed path may cross intact
+    // gates, walls or towers whose collision only dynamic game object models provide.
+    bool obstacleBlocked = false;
+    uint32 const obstacleMode = sWorld->getIntConfig(CONFIG_PATHFINDER_DYNAMIC_OBSTACLES);
+    if (obstacleMode && !_useRaycast && (polyType & (PATHFIND_NORMAL | PATHFIND_INCOMPLETE)) &&
+        !(polyType & PATHFIND_NOT_USING_PATH) &&
+        !(_sourceUnit && _sourceUnit->HasUnitMovementFlag(MOVEMENTFLAG_FLYING)))
+    {
+        obstacleBlocked = HandleDynamicObstacles(obstacleMode);
+    }
+
+    // The baked navmesh never saw runtime-deployed geometry (bridges/trapdoors that are game
+    // objects): when no poly route exists, the straight line may still be walkable on dynamic
+    // collision - the state/phase-gated GameObjectModels that already gate LOS and floor checks.
+    if (!obstacleBlocked && sWorld->getIntConfig(CONFIG_PATHFINDER_DYNAMIC_CROSSING) && !_useRaycast &&
+        (polyType & (PATHFIND_NOPATH | PATHFIND_INCOMPLETE)) && !(polyType & PATHFIND_FARFROMPOLY_START))
+    {
+        TryDynamicCrossing(start, _endPosition);
+    }
+
     return true;
 }
 
@@ -746,6 +777,150 @@ void PathGenerator::BuildShortcut()
     NormalizePath();
 
     _type = PATHFIND_SHORTCUT;
+}
+
+// Validate a straight-line route against continuous ground from the static vmap plus
+// state/phase-gated game object models, walkable steps, no liquid contact and (mode 2) no
+// blocking obstacle on the body ray. On success the route replaces the current path; on
+// failure the caller keeps whatever BuildPolyPath produced.
+bool PathGenerator::TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector3 const& endPos)
+{
+    uint32 const mode = sWorld->getIntConfig(CONFIG_PATHFINDER_DYNAMIC_CROSSING);
+    if (!mode)
+        return false;
+
+    Map* map = _source->GetMap();
+    if (!map || _source->GetTransport())
+        return false;
+
+    float const dx = endPos.x - startPos.x;
+    float const dy = endPos.y - startPos.y;
+    float const dist2D = std::sqrt(dx * dx + dy * dy);
+    if (dist2D < DYNAMIC_CROSSING_STEP ||
+        dist2D > sWorld->getFloatConfig(CONFIG_PATHFINDER_DYNAMIC_CROSSING_MAX_DISTANCE))
+        return false;
+
+    uint32 const sampleCount = uint32(std::ceil(dist2D / DYNAMIC_CROSSING_STEP));
+
+    float const collisionHeight = _source->GetCollisionHeight();
+    float const halfBody = collisionHeight * 0.5f;
+    uint32 const phasemask = _source->GetPhaseMask();
+
+    Movement::PointsArray points;
+    points.reserve(sampleCount + 1);
+
+    float prevGround = INVALID_HEIGHT;
+    G3D::Vector3 prevPos = startPos;
+
+    // Map::GetHeight's raw-grid fallback reports the ADT surface indoors, so query the static
+    // tree directly (precise hit height, VMAP_INVALID_HEIGHT_VALUE on miss).
+    StaticVMapCollisionData const& staticTree = map->GetMapCollisionData().GetStaticTree();
+
+    for (uint32 i = 0; i <= sampleCount; ++i)
+    {
+        float const t = std::min(1.0f, i * DYNAMIC_CROSSING_STEP / dist2D);
+        float const x = startPos.x + dx * t;
+        float const y = startPos.y + dy * t;
+
+        // Probe down from just above the last accepted ground: reaches walkable steps without
+        // seeing the lakebed far below a missing bridge.
+        float const zAbove = (i == 0 ? startPos.z : prevGround) + Z_OFFSET_FIND_HEIGHT;
+        float ground = INVALID_HEIGHT;
+
+        float const vmapZ = staticTree.getHeight(x, y, zAbove, DYNAMIC_CROSSING_PROBE_DIST);
+        if (vmapZ > INVALID_HEIGHT)
+            ground = vmapZ;
+
+        G3D::Vector3 const dynStart(x, y, zAbove);
+        G3D::Vector3 const dynEnd(x, y, zAbove - DYNAMIC_CROSSING_PROBE_DIST);
+        G3D::Vector3 dynHit;
+        if (map->GetDynamicMapTree().GetObjectHitPos(phasemask, dynStart, dynEnd, dynHit, 0.0f) &&
+            dynHit.z > ground)
+            ground = dynHit.z;
+
+        if (ground <= INVALID_HEIGHT || (i > 0 && std::fabs(ground - prevGround) > DYNAMIC_CROSSING_MAX_STEP))
+            break;
+
+        if (map->IsInWater(phasemask, x, y, ground + halfBody, collisionHeight))
+            break;
+
+        if (mode >= 2 && i > 0 &&
+            !map->isInLineOfSight(prevPos.x, prevPos.y, prevGround + halfBody, x, y, ground + halfBody,
+                phasemask, LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing))
+            break;
+
+        points.emplace_back(x, y, ground);
+        prevGround = ground;
+        prevPos = G3D::Vector3(x, y, ground);
+    }
+
+    if (points.size() != size_t(sampleCount) + 1)
+    {
+        LOG_TRACE("movement",
+            "PathGenerator: dynamic crossing rejected for {} (mode {}, map {}, {:.1f} yd from {:.0f},{:.0f},{:.0f})",
+            _source->GetGUID().ToString(), mode, map->GetId(), dist2D, startPos.x, startPos.y, startPos.z);
+        return false;
+    }
+
+    _polyLength = 0;
+    _pathPoints = std::move(points);
+    SetActualEndPosition(_pathPoints.back());
+    // A ground-validated route, not an air/shortcut one: mark it PATHFIND_NORMAL so consumers
+    // that gate walkability on that bit — and reject PATHFIND_NOT_USING_PATH as unvalidated —
+    // accept it. The navmesh never saw this geometry; the route itself is fully checked above.
+    _type = PathType(PATHFIND_NORMAL);
+
+    LOG_DEBUG("movement",
+        "PathGenerator: dynamic crossing accepted for {} (mode {}, map {}, {:.1f} yd from {:.0f},{:.0f},{:.0f})",
+        _source->GetGUID().ToString(), mode, map->GetId(), dist2D, startPos.x, startPos.y, startPos.z);
+    return true;
+}
+
+// Check a routed path against dynamic game object collision (Pathfinder.DynamicObstacles):
+// intact gates, walls and towers the baked navmesh never saw. On the first blocked segment
+// either truncate the path there (mode 1: walk up to the obstacle and wait) or reject the
+// whole route (mode 2, or when the very first segment is blocked).
+bool PathGenerator::HandleDynamicObstacles(uint32 mode)
+{
+    Map* map = _source->GetMap();
+    if (!map || _source->GetTransport() || _pathPoints.size() < 2)
+        return false;
+
+    float const halfBody = _source->GetCollisionHeight() * 0.5f;
+    uint32 const phasemask = _source->GetPhaseMask();
+
+    size_t firstBlocked = _pathPoints.size();
+    for (size_t i = 0; i + 1 < _pathPoints.size(); ++i)
+    {
+        G3D::Vector3 const& from = _pathPoints[i];
+        G3D::Vector3 const& to = _pathPoints[i + 1];
+        if (!map->GetDynamicMapTree().isInLineOfSight(from.x, from.y, from.z + halfBody,
+                to.x, to.y, to.z + halfBody, phasemask, VMAP::ModelIgnoreFlags::Nothing))
+        {
+            firstBlocked = i;
+            break;
+        }
+    }
+
+    if (firstBlocked == _pathPoints.size())
+        return false;
+
+    bool const truncate = mode < 2 && firstBlocked > 0;
+    LOG_DEBUG("movement", "PathGenerator: dynamic obstacle at segment {} for {} ({})",
+        firstBlocked, _source->GetGUID().ToString(), truncate ? "truncate" : "reject");
+
+    if (truncate)
+    {
+        _pathPoints.resize(firstBlocked + 1);
+        _type = PathType(PATHFIND_INCOMPLETE);
+    }
+    else
+    {
+        BuildShortcut();
+        _type = PathType(PATHFIND_NOPATH);
+    }
+
+    return true;
 }
 
 void PathGenerator::CreateFilter()

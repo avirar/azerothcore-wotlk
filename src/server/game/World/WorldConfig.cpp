@@ -672,6 +672,14 @@ void WorldConfig::BuildConfigCache()
     // Whether to use LoS from game objects
     SetConfigValue<bool>(CONFIG_CHECK_GOBJECT_LOS, "CheckGameObjectLoS", true);
 
+    // Dynamic-collision crossing fallback for creature pathfinding (see worldserver.conf.dist)
+    SetConfigValue<uint32>(CONFIG_PATHFINDER_DYNAMIC_CROSSING, "Pathfinder.DynamicCrossing", 0, ConfigValueCache::Reloadable::Yes,
+        [](uint32 const& value) { return value <= 2; }, ">= 0 && <= 2");
+    SetConfigValue<float>(CONFIG_PATHFINDER_DYNAMIC_CROSSING_MAX_DISTANCE, "Pathfinder.DynamicCrossingMaxDistance", 60.0f, ConfigValueCache::Reloadable::Yes,
+        [](float const& value) { return value > 0.0f && value <= 128.0f; }, "> 0 && <= 128");
+    SetConfigValue<uint32>(CONFIG_PATHFINDER_DYNAMIC_OBSTACLES, "Pathfinder.DynamicObstacles", 0, ConfigValueCache::Reloadable::Yes,
+        [](uint32 const& value) { return value <= 2; }, ">= 0 && <= 2");
+
     SetConfigValue<bool>(CONFIG_CALCULATE_CREATURE_ZONE_AREA_DATA, "Calculate.Creature.Zone.Area.Data", false);
     SetConfigValue<bool>(CONFIG_CALCULATE_GAMEOBJECT_ZONE_AREA_DATA, "Calculate.Gameoject.Zone.Area.Data", false);
 
