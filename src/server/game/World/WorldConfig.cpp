@@ -676,7 +676,7 @@ void WorldConfig::BuildConfigCache()
     SetConfigValue<uint32>(CONFIG_PATHFINDER_DYNAMIC_CROSSING, "Pathfinder.DynamicCrossing", 0, ConfigValueCache::Reloadable::Yes,
         [](uint32 const& value) { return value <= 2; }, ">= 0 && <= 2");
     SetConfigValue<float>(CONFIG_PATHFINDER_DYNAMIC_CROSSING_MAX_DISTANCE, "Pathfinder.DynamicCrossingMaxDistance", 60.0f, ConfigValueCache::Reloadable::Yes,
-        [](float const& value) { return value > 0.0f && value <= 128.0f; }, "> 0 && <= 128");
+        [](float const& value) { return value > 0.0f && value <= 4096.0f; }, "> 0 && <= 4096");
     SetConfigValue<uint32>(CONFIG_PATHFINDER_DYNAMIC_OBSTACLES, "Pathfinder.DynamicObstacles", 0, ConfigValueCache::Reloadable::Yes,
         [](uint32 const& value) { return value <= 2; }, ">= 0 && <= 2");
 
