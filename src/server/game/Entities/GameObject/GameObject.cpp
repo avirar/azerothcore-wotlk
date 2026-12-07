@@ -2726,7 +2726,9 @@ void GameObject::SetDestructibleState(GameObjectDestructibleState state, Player*
                     m_goValue.Building.Health = 0;
                     SetGoAnimProgress(0);
                 }
-                EnableCollision(false);
+                // Match retail and the INTACT/REBUILDING cases: the destroyed rubble keeps collision so
+                // units stand on the debris instead of the structure reading as empty space.
+                EnableCollision(true);
                 break;
             }
         case GO_DESTRUCTIBLE_REBUILDING:
