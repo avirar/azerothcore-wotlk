@@ -136,6 +136,7 @@ namespace
     constexpr float DYNAMIC_CROSSING_REFINE_STEP = 0.05f; // smallest endpoint |Δz| considered for subdivision, yards
     constexpr float DYNAMIC_CROSSING_REFINE_EPS = 0.03f;  // chord-vs-surface deviation needing subdivision, yards
     constexpr uint32 DYNAMIC_CROSSING_REFINE_PASSES = 2;  // bisection passes over subdivided segments
+    constexpr float DYNAMIC_CROSSING_DETOUR_FACTOR = 1.1f; // also validate the straight line when the routed path exceeds this multiple of the direct distance
 
     // Max lift (yards) toward the dynamic GO support surface when forced-destination munging
     // keeps baked navmesh points that ended up below a runtime platform.
@@ -246,6 +247,47 @@ bool PathGenerator::CalculatePath(float x, float y, float z, float destX, float 
         (polyType & (PATHFIND_NOPATH | PATHFIND_INCOMPLETE)))
     {
         TryDynamicCrossing(start, _endPosition);
+    }
+
+    // A complete navmesh route can still detour far past the straight line - e.g. climbing a
+    // Wintergrasp keep-tower ramp over an intact wall-top instead of taking a breached gap in the
+    // wall. The straight line is the shortest possible route, so when the routed path is longer
+    // than DYNAMIC_CROSSING_DETOUR_FACTOR x the direct distance, validate the line as well and keep
+    // it only if it is genuinely shorter. TryDynamicCrossing leaves the route untouched on reject,
+    // so the navmesh path stands unless the crossing both validates and wins.
+    if (!obstacleBlocked && sWorld->getIntConfig(CONFIG_PATHFINDER_DYNAMIC_CROSSING) && !_useRaycast &&
+        (polyType & PATHFIND_NORMAL) && !(polyType & (PATHFIND_INCOMPLETE | PATHFIND_NOPATH | PATHFIND_NOT_USING_PATH)) &&
+        !(_sourceUnit && _sourceUnit->HasUnitMovementFlag(MOVEMENTFLAG_FLYING)))
+    {
+        float const maxCrossDist = sWorld->getFloatConfig(CONFIG_PATHFINDER_DYNAMIC_CROSSING_MAX_DISTANCE);
+        float const directDist = (start - _endPosition).length();
+        if (directDist >= DYNAMIC_CROSSING_STEP && directDist <= maxCrossDist)
+        {
+            auto const polylineLength = [](Movement::PointsArray const& pts)
+            {
+                float len = 0.0f;
+                for (size_t i = 1; i < pts.size(); ++i)
+                    len += (pts[i] - pts[i - 1]).length();
+                return len;
+            };
+
+            float const navLen = polylineLength(_pathPoints);
+            if (navLen > directDist * DYNAMIC_CROSSING_DETOUR_FACTOR)
+            {
+                Movement::PointsArray navRoute = _pathPoints;
+                PathType const navType = _type;
+                uint32 const navPolyLength = _polyLength;
+                G3D::Vector3 const navActualEnd = _actualEndPosition;
+
+                if (TryDynamicCrossing(start, _endPosition) && polylineLength(_pathPoints) >= navLen)
+                {
+                    _pathPoints = std::move(navRoute);
+                    _type = navType;
+                    _polyLength = navPolyLength;
+                    _actualEndPosition = navActualEnd;
+                }
+            }
+        }
     }
 
     return true;
