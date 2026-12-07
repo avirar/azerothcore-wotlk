@@ -132,9 +132,18 @@ namespace
     // provides (runtime-deployed bridges, trapdoors, ramps the baked navmesh never saw).
     constexpr float DYNAMIC_CROSSING_STEP = 0.5f;        // horizontal sample spacing, yards
     constexpr float DYNAMIC_CROSSING_PROBE_DIST = 6.0f;  // ground probe reach below its start, yards
-    constexpr float DYNAMIC_CROSSING_MAX_STEP = 1.0f;    // largest ground delta between samples, yards
+    // The game client lifts its capsule over a ledge up to its step-up height (~2 yd) and walks
+    // slopes below ~50-80 deg, so a breached wall's rubble - a mound whose edge is exactly such a
+    // ledge - is walkable. Rising is bounded by the step-up height; falling is easier, so it gets
+    // a slightly larger bound.
+    constexpr float DYNAMIC_CROSSING_MAX_STEP_UP = 2.0f;   // largest ground rise between samples, yards
+    constexpr float DYNAMIC_CROSSING_MAX_STEP_DOWN = 2.5f; // largest ground fall between samples, yards
+    // Obstacle ray at the step-up height: it catches geometry taller than the unit can lift over
+    // (a wall); at half-body height it would clip step-over rubble and false-reject a walkable mound.
+    constexpr float DYNAMIC_CROSSING_OBSTACLE_RAY_HEIGHT = DYNAMIC_CROSSING_MAX_STEP_UP;
     constexpr float DYNAMIC_CROSSING_REFINE_STEP = 0.05f; // smallest endpoint |Δz| considered for subdivision, yards
     constexpr float DYNAMIC_CROSSING_REFINE_EPS = 0.03f;  // chord-vs-surface deviation needing subdivision, yards
+    constexpr float DYNAMIC_CROSSING_REFINE_MAX_DEV = 1.0f; // chord deviation bound for inserting a midpoint
     constexpr uint32 DYNAMIC_CROSSING_REFINE_PASSES = 2;  // bisection passes over subdivided segments
     constexpr float DYNAMIC_CROSSING_DETOUR_FACTOR = 1.1f; // also validate the straight line when the routed path exceeds this multiple of the direct distance
 
@@ -894,7 +903,7 @@ void PathGenerator::BuildShortcut()
 
 // Validate a straight-line route against continuous ground from the static vmap, state/phase-gated
 // game object models and the ADT heightmap, walkable steps, no liquid contact and (mode 2) no
-// blocking obstacle on the body ray. On success the route replaces the current path; on
+// blocking obstacle on the step-up-height ray. On success the route replaces the current path; on
 // failure the caller keeps whatever BuildPolyPath produced.
 bool PathGenerator::TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector3 const& endPos)
 {
@@ -966,14 +975,27 @@ bool PathGenerator::TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector
         float const zAbove = (i == 0 ? startPos.z : prevGround) + Z_OFFSET_FIND_HEIGHT;
         float const ground = probeGround(x, y, zAbove);
 
-        if (ground <= INVALID_HEIGHT || (i > 0 && std::fabs(ground - prevGround) > DYNAMIC_CROSSING_MAX_STEP))
+        if (ground <= INVALID_HEIGHT)
             break;
+
+        // A rise is bounded by the client's step-up height (the capsule lifts over a ledge up to
+        // that high); a fall is easier, so it gets a slightly larger bound.
+        if (i > 0)
+        {
+            float const delta = ground - prevGround;
+            float const limit = delta >= 0.0f ? DYNAMIC_CROSSING_MAX_STEP_UP : DYNAMIC_CROSSING_MAX_STEP_DOWN;
+            if (std::fabs(delta) > limit)
+                break;
+        }
 
         if (map->IsInWater(phasemask, x, y, ground + halfBody, collisionHeight))
             break;
 
+        // The obstacle ray sits at the step-up height above each end's ground, not half-body: at
+        // half-body it clips step-over rubble, at step-up height it only catches a true wall.
         if (mode >= 2 && i > 0 &&
-            !map->isInLineOfSight(prevPos.x, prevPos.y, prevGround + halfBody, x, y, ground + halfBody,
+            !map->isInLineOfSight(prevPos.x, prevPos.y, prevGround + DYNAMIC_CROSSING_OBSTACLE_RAY_HEIGHT,
+                x, y, ground + DYNAMIC_CROSSING_OBSTACLE_RAY_HEIGHT,
                 phasemask, LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing))
             break;
 
@@ -1018,7 +1040,7 @@ bool PathGenerator::TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector
             // skips midpoints far below both ends (e.g. lakebed under a narrow cleft the
             // unit's capsule bridges anyway) or far above (railings).
             if (ground > INVALID_HEIGHT && std::fabs(ground - chord) > DYNAMIC_CROSSING_REFINE_EPS &&
-                std::fabs(ground - chord) < DYNAMIC_CROSSING_MAX_STEP)
+                std::fabs(ground - chord) < DYNAMIC_CROSSING_REFINE_MAX_DEV)
                 next.emplace_back(mx, my, ground);
         }
         next.push_back(refined.back());
