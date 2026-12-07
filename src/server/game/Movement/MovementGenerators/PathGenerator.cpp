@@ -850,8 +850,8 @@ void PathGenerator::BuildShortcut()
     _type = PATHFIND_SHORTCUT;
 }
 
-// Validate a straight-line route against continuous ground from the static vmap plus
-// state/phase-gated game object models, walkable steps, no liquid contact and (mode 2) no
+// Validate a straight-line route against continuous ground from the static vmap, state/phase-gated
+// game object models and the ADT heightmap, walkable steps, no liquid contact and (mode 2) no
 // blocking obstacle on the body ray. On success the route replaces the current path; on
 // failure the caller keeps whatever BuildPolyPath produced.
 bool PathGenerator::TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector3 const& endPos)
@@ -883,11 +883,13 @@ bool PathGenerator::TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector
     float prevGround = INVALID_HEIGHT;
     G3D::Vector3 prevPos = startPos;
 
-    // Map::GetHeight's raw-grid fallback reports the ADT surface indoors, so query the static
-    // tree directly (precise hit height, VMAP_INVALID_HEIGHT_VALUE on miss).
+    // The vmap static tree carries world-object collision (WMO/M2) only, never terrain, so
+    // probeGround falls back to the ADT heightmap for open ground. That fallback is gated to
+    // the probe window inside probeGround: Map::GetHeight's unguarded grid reports the terrain
+    // surface even indoors, and a lakebed far below a missing bridge must not pass for floor.
     StaticVMapCollisionData const& staticTree = map->GetMapCollisionData().GetStaticTree();
 
-    // Highest surface hit probing down from zAbove (static vmap + dynamic GO tree).
+    // Highest surface hit probing down from zAbove (static vmap + dynamic GO tree + ADT grid).
     auto const probeGround = [&](float x, float y, float zAbove) -> float
     {
         float ground = INVALID_HEIGHT;
@@ -902,6 +904,11 @@ bool PathGenerator::TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector
         if (map->GetDynamicMapTree().GetObjectHitPos(phasemask, dynStart, dynEnd, dynHit, 0.0f) &&
             dynHit.z > ground)
             ground = dynHit.z;
+
+        float const gridZ = map->GetGridHeight(x, y);
+        if (gridZ > INVALID_HEIGHT && gridZ <= zAbove &&
+            zAbove - gridZ <= DYNAMIC_CROSSING_PROBE_DIST && gridZ > ground)
+            ground = gridZ;
 
         return ground;
     };
