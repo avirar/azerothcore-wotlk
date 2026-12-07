@@ -34,6 +34,9 @@
 #include "Player.h"
 #include "RBAC.h"
 #include "TargetedMovementGenerator.h"
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
 
 using namespace Acore::ChatCommands;
 
@@ -118,6 +121,27 @@ public:
         handler->PSendSysMessage("StartPosition     ({}, {}, {})", start.x, start.y, start.z);
         handler->PSendSysMessage("EndPosition       ({}, {}, {})", end.x, end.y, end.z);
         handler->PSendSysMessage("ActualEndPosition ({}, {}, {})", actualEnd.x, actualEnd.y, actualEnd.z);
+
+        // The in-world waypoints are transient (9 s) and hard to trace, so also dump the raw
+        // route to a file for offline inspection and rendering.
+        std::filesystem::path const dumpPath = std::filesystem::absolute("mmap_path_dump.txt");
+        std::ofstream dump(dumpPath, std::ios::trunc);
+        if (dump.is_open())
+        {
+            dump << std::fixed << std::setprecision(3);
+            dump << "map " << map->GetId() << "\n"
+                 << "start " << start.x << " " << start.y << " " << start.z << "\n"
+                 << "end " << end.x << " " << end.y << " " << end.z << "\n"
+                 << "actual_end " << actualEnd.x << " " << actualEnd.y << " " << actualEnd.z << "\n"
+                 << "point_count " << pointPath.size() << "\n";
+            for (auto const& p : pointPath)
+                dump << p.x << " " << p.y << " " << p.z << "\n";
+            handler->PSendSysMessage("Dumped {} path points to {}", pointPath.size(), dumpPath.string());
+        }
+        else
+        {
+            handler->PSendSysMessage("Could not write the path dump to {}", dumpPath.string());
+        }
 
         if (!player->IsGameMaster())
             handler->PSendSysMessage("Enable GM mode to see the path points.");
