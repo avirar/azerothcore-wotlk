@@ -26,6 +26,14 @@
 #include "World.h"
 #include <limits>
 
+namespace
+{
+    // A routed first point this far below the unit is a garbage navmesh snap (the baked navmesh
+    // had no poly near the unit - e.g. it stands on a runtime-deployed platform - and
+    // FindNearestPoly picked geometry far below), not a walkable step.
+    constexpr float PLUNGE_TOLERANCE = 3.0f;
+}
+
 //----- Point Movement Generator
 template<class T>
 void PointMovementGenerator<T>::DoInitialize(T* unit)
@@ -76,6 +84,24 @@ void PointMovementGenerator<T>::DoInitialize(T* unit)
         if (result && !(path.GetPathType() & PATHFIND_NOPATH) && path.GetPath().size() > 2)
         {
             m_precomputedPath = path.GetPath();
+
+            // Garbage-snap guard: a FARFROMPOLY_START route whose first point plunges below the
+            // unit would drag it straight down through the deck (the spline starts where the
+            // unit is and follows the snapped route). The dynamic-crossing validator owns those
+            // starts; a route that still plunges is refused like an unusable path.
+            if ((path.GetPathType() & PATHFIND_FARFROMPOLY_START) && !unit->IsInWater() && !unit->IsFalling())
+            {
+                float const plunge = unit->GetPositionZ() - m_precomputedPath[0].z;
+                if (plunge > PLUNGE_TOLERANCE)
+                {
+                    _pathUnavailable = true;
+                    LOG_DEBUG("movement", "PointMovement: {} refused FARFROMPOLY route plunging {:.1f} yd below (first pt z {:.2f}, unit z {:.2f}), standing still",
+                        unit->GetGUID().ToString(), plunge, m_precomputedPath[0].z, unit->GetPositionZ());
+                    unit->StopMoving();
+                    return;
+                }
+            }
+
             init.MovebyPath(m_precomputedPath);
         }
         else if (!result || (path.GetPathType() & PATHFIND_NOPATH))

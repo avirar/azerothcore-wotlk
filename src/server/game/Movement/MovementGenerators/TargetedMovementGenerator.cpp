@@ -25,6 +25,14 @@
 #include "Spell.h"
 #include "Transport.h"
 
+namespace
+{
+    // A routed first point this far below the owner/follower is a garbage navmesh snap (no poly
+    // near the unit - e.g. it stands on a runtime-deployed platform - and FindNearestPoly picked
+    // geometry far below), not a walkable step. Mirrors PointMovementGenerator's guard.
+    constexpr float PLUNGE_TOLERANCE = 3.0f;
+}
+
 static bool IsMutualChase(Unit* owner, Unit* target)
 {
     if (target->GetMotionMaster()->GetCurrentMovementGeneratorType() != CHASE_MOTION_TYPE)
@@ -127,6 +135,17 @@ bool ChaseMovementGenerator<T>::DispatchSplineToPosition(T* owner, float x, floa
             && !GetTarget()->IsCharmedOwnedByPlayerOrPlayer())
             if (pathType & PATHFIND_INCOMPLETE)
                 return false;
+
+        // Garbage-snap guard: FARFROMPOLY_START means no baked poly was near the owner and
+        // FindNearestPoly snapped to whatever was nearest - often geometry far below a runtime
+        // platform. A route plunging that far below drags the chaser straight down through the
+        // deck; the dynamic-crossing validator owns those starts.
+        if (pathType & PATHFIND_FARFROMPOLY_START && !owner->IsInWater() && !owner->IsFalling())
+        {
+            auto const& route = i_path->GetPath();
+            if (!route.empty() && owner->GetPositionZ() - route[0].z > PLUNGE_TOLERANCE)
+                return false;
+        }
 
         return true;
     };
@@ -714,6 +733,22 @@ bool FollowMovementGenerator<T>::DoUpdate(T* owner, uint32 time_diff)
             owner->UpdateAllowedPositionZ(x, y, z);
 
         bool success = i_path->CalculatePath(x, y, z, forceDest);
+
+        // Garbage-snap guard (mirrors PointMovementGenerator): refuse a FARFROMPOLY_START route
+        // whose first point plunges below the follower instead of dragging it down through the
+        // deck. Stop this tick; the next one re-paths (and the stuck-teleport below stays as-is).
+        if (success && (i_path->GetPathType() & PATHFIND_FARFROMPOLY_START) &&
+            !owner->IsInWater() && !owner->IsFalling())
+        {
+            auto const& route = i_path->GetPath();
+            if (!route.empty() && owner->GetPositionZ() - route[0].z > PLUNGE_TOLERANCE)
+            {
+                if (!owner->IsStopped())
+                    owner->StopMoving();
+                return true;
+            }
+        }
+
         if (!success || (i_path->GetPathType() & PATHFIND_NOPATH && !followingMaster))
         {
             if (!owner->IsStopped())

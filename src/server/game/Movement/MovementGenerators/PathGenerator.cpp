@@ -211,8 +211,13 @@ bool PathGenerator::CalculatePath(float x, float y, float z, float destX, float 
     // The baked navmesh never saw runtime-deployed geometry (bridges/trapdoors that are game
     // objects): when no poly route exists, the straight line may still be walkable on dynamic
     // collision - the state/phase-gated GameObjectModels that already gate LOS and floor checks.
+    // FARFROMPOLY_START is deliberately not an exclusion: on a runtime platform the baked
+    // navmesh has no poly near the unit and FindNearestPoly can snap to geometry far below
+    // (e.g. the lakebed under a bridge). The crossing probes from the unit's real position,
+    // so it validates the platform route exactly in that case instead of passing the garbage
+    // snap route on to be followed straight down through the deck.
     if (!obstacleBlocked && sWorld->getIntConfig(CONFIG_PATHFINDER_DYNAMIC_CROSSING) && !_useRaycast &&
-        (polyType & (PATHFIND_NOPATH | PATHFIND_INCOMPLETE)) && !(polyType & PATHFIND_FARFROMPOLY_START))
+        (polyType & (PATHFIND_NOPATH | PATHFIND_INCOMPLETE)))
     {
         TryDynamicCrossing(start, _endPosition);
     }
@@ -868,8 +873,9 @@ bool PathGenerator::TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector
     if (points.size() != size_t(sampleCount) + 1)
     {
         LOG_TRACE("movement",
-            "PathGenerator: dynamic crossing rejected for {} (mode {}, map {}, {:.1f} yd from {:.0f},{:.0f},{:.0f})",
-            _source->GetGUID().ToString(), mode, map->GetId(), dist2D, startPos.x, startPos.y, startPos.z);
+            "PathGenerator: dynamic crossing rejected for {} (mode {}, map {}, {:.1f} yd from {:.0f},{:.0f},{:.0f} to {:.0f},{:.0f},{:.0f})",
+            _source->GetGUID().ToString(), mode, map->GetId(), dist2D,
+            startPos.x, startPos.y, startPos.z, endPos.x, endPos.y, endPos.z);
         return false;
     }
 
@@ -916,8 +922,9 @@ bool PathGenerator::TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector
     _type = PathType(PATHFIND_NORMAL);
 
     LOG_DEBUG("movement",
-        "PathGenerator: dynamic crossing accepted for {} (mode {}, map {}, {:.1f} yd from {:.0f},{:.0f},{:.0f})",
-        _source->GetGUID().ToString(), mode, map->GetId(), dist2D, startPos.x, startPos.y, startPos.z);
+        "PathGenerator: dynamic crossing accepted for {} (mode {}, map {}, {:.1f} yd from {:.0f},{:.0f},{:.0f} to {:.0f},{:.0f},{:.0f})",
+        _source->GetGUID().ToString(), mode, map->GetId(), dist2D,
+        startPos.x, startPos.y, startPos.z, endPos.x, endPos.y, endPos.z);
 
     // Geometry of the followed polyline after refinement: residual steps are chords the unit
     // can still cut (sink diagnostic) — log the profile and the steepest segment.
