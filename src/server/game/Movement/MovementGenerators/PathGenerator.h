@@ -109,6 +109,11 @@ class PathGenerator
 
         [[nodiscard]] PathType GetPathType() const { return _type; }
 
+        // Navmesh result flags as they were before forced-destination finalization overwrote
+        // them (0 when it did not munge). Consumers judge the raw navmesh result, not the
+        // post-munge NORMAL|NOT_USING_PATH facade.
+        [[nodiscard]] uint32 GetPathTypeBeforeForceDest() const { return _pathTypeBeforeForceDest; }
+
         // shortens the path until the destination is the specified distance from the target point
         void ShortenPathUntilDist(G3D::Vector3 const& point, float dist);
 
@@ -151,6 +156,7 @@ class PathGenerator
 
         Movement::PointsArray _pathPoints;  // our actual (x,y,z) path to the target
         PathType _type;                     // tells what kind of path this is
+        uint32 _pathTypeBeforeForceDest;    // _type before forced-destination munging (0 if not munged)
 
         bool _useStraightPath;  // type of path will be generated (do not use it for movement paths)
         bool _forceDestination; // when set, we will always arrive at given point
@@ -172,6 +178,7 @@ class PathGenerator
         void SetEndPosition(G3D::Vector3 const& point) { _actualEndPosition = point; _endPosition = point; }
         void SetActualEndPosition(G3D::Vector3 const& point) { _actualEndPosition = point; }
         void NormalizePath();
+        void ClampRouteToDynamicSupport();
 
         [[nodiscard]] bool InRange(G3D::Vector3 const& p1, G3D::Vector3 const& p2, float r, float h) const;
         [[nodiscard]] float Dist3DSqr(G3D::Vector3 const& p1, G3D::Vector3 const& p2) const;

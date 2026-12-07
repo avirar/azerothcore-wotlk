@@ -85,18 +85,28 @@ void PointMovementGenerator<T>::DoInitialize(T* unit)
         {
             m_precomputedPath = path.GetPath();
 
-            // Garbage-snap guard: a FARFROMPOLY_START route whose first point plunges below the
-            // unit would drag it straight down through the deck (the spline starts where the
-            // unit is and follows the snapped route). The dynamic-crossing validator owns those
-            // starts; a route that still plunges is refused like an unusable path.
-            if ((path.GetPathType() & PATHFIND_FARFROMPOLY_START) && !unit->IsInWater() && !unit->IsFalling())
+            // Garbage-snap guard: a FARFROMPOLY_START route whose points plunge below the unit
+            // would drag it straight down through the deck (the spline follows the snapped
+            // route). The dynamic-crossing validator owns those starts; a route that still
+            // plunges is refused like an unusable path. Forced-destination finalization can
+            // overwrite the navmesh flags - check the preserved pre-munge type too; on munged
+            // routes garbage can sit mid-route (partial subpath), so measure the lowest point.
+            uint32 const preMungeType = path.GetPathTypeBeforeForceDest();
+            if (((path.GetPathType() | preMungeType) & PATHFIND_FARFROMPOLY_START) &&
+                !unit->IsInWater() && !unit->IsFalling())
             {
-                float const plunge = unit->GetPositionZ() - m_precomputedPath[0].z;
+                float lowest = m_precomputedPath[0].z;
+                if (preMungeType)
+                    for (auto const& p : m_precomputedPath)
+                        if (p.z < lowest)
+                            lowest = p.z;
+
+                float const plunge = unit->GetPositionZ() - lowest;
                 if (plunge > PLUNGE_TOLERANCE)
                 {
                     _pathUnavailable = true;
-                    LOG_DEBUG("movement", "PointMovement: {} refused FARFROMPOLY route plunging {:.1f} yd below (first pt z {:.2f}, unit z {:.2f}), standing still",
-                        unit->GetGUID().ToString(), plunge, m_precomputedPath[0].z, unit->GetPositionZ());
+                    LOG_DEBUG("movement", "PointMovement: {} refused FARFROMPOLY route plunging {:.1f} yd below (lowest pt z {:.2f}, unit z {:.2f}), standing still",
+                        unit->GetGUID().ToString(), plunge, lowest, unit->GetPositionZ());
                     unit->StopMoving();
                     return;
                 }

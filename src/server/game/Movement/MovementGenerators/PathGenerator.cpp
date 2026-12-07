@@ -133,11 +133,16 @@ namespace
     constexpr float DYNAMIC_CROSSING_REFINE_STEP = 0.05f; // smallest endpoint |Δz| considered for subdivision, yards
     constexpr float DYNAMIC_CROSSING_REFINE_EPS = 0.03f;  // chord-vs-surface deviation needing subdivision, yards
     constexpr uint32 DYNAMIC_CROSSING_REFINE_PASSES = 2;  // bisection passes over subdivided segments
+
+    // Max lift (yards) toward the dynamic GO support surface when forced-destination munging
+    // keeps baked navmesh points that ended up below a runtime platform.
+    constexpr float FORCEDEST_SUPPORT_CLAMP_RANGE = 3.0f;
 }
 
  ////////////////// PathGenerator //////////////////
 PathGenerator::PathGenerator(WorldObject const* owner) :
-    _polyLength(0), _type(PATHFIND_BLANK), _useStraightPath(false), _forceDestination(false),
+    _polyLength(0), _type(PATHFIND_BLANK), _pathTypeBeforeForceDest(0),
+    _useStraightPath(false), _forceDestination(false),
     _slopeCheck(false), _pointPathLimit(MAX_POINT_PATH_LENGTH), _useRaycast(false),
     _endPosition(G3D::Vector3::zero()), _source(owner), _navMesh(nullptr),
     _navMeshQuery(nullptr)
@@ -179,6 +184,7 @@ bool PathGenerator::CalculatePath(float x, float y, float z, float destX, float 
     SetStartPosition(start);
 
     _forceDestination = forceDest;
+    _pathTypeBeforeForceDest = 0;
 
     // make sure navMesh works - we can run on map w/o mmap
     // check if the start and end point have a .mmtile loaded (can we pass via not loaded tile on the way?)
@@ -195,7 +201,10 @@ bool PathGenerator::CalculatePath(float x, float y, float z, float destX, float 
 
     BuildPolyPath(start, dest);
 
-    uint32 const polyType = _type;
+    // Forced-destination finalization (the pet master-follow "cheat") can overwrite the
+    // navmesh result flags with NORMAL|NOT_USING_PATH. The hooks below must judge the
+    // navmesh result: use the preserved pre-munge flags when finalization munged.
+    uint32 const polyType = _pathTypeBeforeForceDest ? _pathTypeBeforeForceDest : _type;
 
     // The navmesh never saw runtime-deployed geometry either: a routed path may cross intact
     // gates, walls or towers whose collision only dynamic game object models provide.
@@ -743,6 +752,11 @@ void PathGenerator::BuildPointPath(float const* startPoint, float const* endPoin
     if (_forceDestination &&
         (!(_type & PATHFIND_NORMAL) || !InRange(GetEndPosition(), GetActualEndPosition(), 1.0f, 1.0f)))
     {
+        // The overwrite below hides the navmesh result from the dynamic-crossing hook and the
+        // garbage-snap guards; preserve the flags (gated on the feature) so they can still judge it.
+        if (sWorld->getIntConfig(CONFIG_PATHFINDER_DYNAMIC_CROSSING))
+            _pathTypeBeforeForceDest = _type;
+
         // we may want to keep partial subpath
         if (Dist3DSqr(GetActualEndPosition(), GetEndPosition()) < 0.3f * Dist3DSqr(GetStartPosition(), GetEndPosition()))
         {
@@ -754,6 +768,12 @@ void PathGenerator::BuildPointPath(float const* startPoint, float const* endPoin
             SetActualEndPosition(GetEndPosition());
             BuildShortcut();
         }
+
+        // The kept points were baked without runtime platforms: above a deployed deck they sit
+        // below the GO walk surface, and the collision-free spline sinks the unit into or
+        // through it. Lift the points toward the dynamic support surface above them.
+        if (_pathTypeBeforeForceDest)
+            ClampRouteToDynamicSupport();
 
         _type = PathType(PATHFIND_NORMAL | PATHFIND_NOT_USING_PATH);
     }
@@ -768,6 +788,32 @@ void PathGenerator::NormalizePath()
             continue;
 
         _source->UpdateAllowedPositionZ(point.x, point.y, point.z);
+    }
+}
+
+// Lift points that ended up below a runtime platform surface. Baked navmesh points know
+// nothing about dynamically deployed game objects (bridge decks): above one they sit below
+// the GO walk surface, and the spline - which has no collision - sinks the unit into or
+// through it. Probe straight down from just above each point; when the dynamic (GO) tree has
+// a support surface within clamp range above the point, lift it onto that surface. Baked
+// terrain is left alone: navmesh-vs-vmap mismatch there is a separate, pre-existing class,
+// and lifting would pull units onto overhangs.
+void PathGenerator::ClampRouteToDynamicSupport()
+{
+    Map* map = _source->GetMap();
+    if (!map)
+        return;
+
+    uint32 const phasemask = _source->GetPhaseMask();
+
+    for (G3D::Vector3& point : _pathPoints)
+    {
+        G3D::Vector3 const probeStart(point.x, point.y, point.z + FORCEDEST_SUPPORT_CLAMP_RANGE);
+        G3D::Vector3 const probeEnd(point.x, point.y, point.z);
+        G3D::Vector3 hit;
+        if (map->GetDynamicMapTree().GetObjectHitPos(phasemask, probeStart, probeEnd, hit, 0.0f) &&
+            hit.z > point.z && hit.z - point.z <= FORCEDEST_SUPPORT_CLAMP_RANGE)
+            point.z = hit.z;
     }
 }
 
