@@ -18,12 +18,15 @@
 #include "PathGenerator.h"
 #include "Creature.h"
 #include "DetourCommon.h"
+#include "GameObjectModel.h"
 #include "Geometry.h"
 #include "Log.h"
 #include "MMapMgr.h"
 #include "Map.h"
 #include "Metric.h"
+#include "ObjectMgr.h"
 #include "Player.h"
+#include "Timer.h"
 #include "World.h"
 #include "WorldSession.h"
 
@@ -137,6 +140,19 @@ namespace
     // Max lift (yards) toward the dynamic GO support surface when forced-destination munging
     // keeps baked navmesh points that ended up below a runtime platform.
     constexpr float FORCEDEST_SUPPORT_CLAMP_RANGE = 3.0f;
+
+    // gameobject_template.type values HandleDynamicObstacles treats as solid structural
+    // obstacles: 0 = DOOR (a closed gate/door keeps its collision phase; an opened one is
+    // phase-0 transparent via GameObject::EnableCollision and the owner's state-based
+    // GetPhaseMask, so only closed doors block), 33 = DESTRUCTIBLE_BUILDING (Wintergrasp
+    // walls/towers/gates/doors). Known non-structural types fail open (walk-through =
+    // pre-feature behavior): decorative/objective GOs (banners, chests, auras, traps,
+    // goober flags...) are where units must stand or capture - blocking on them stranded
+    // bots in hot reject loops (observed in Alterac Valley). A hit whose template cannot
+    // be resolved fails closed: an unclassifiable obstacle stays an obstacle.
+    constexpr uint32 OBSTACLE_BLOCKING_TYPE_DOOR = 0;
+    constexpr uint32 OBSTACLE_BLOCKING_TYPE_DESTRUCTIBLE = 33;
+    constexpr uint32 OBSTACLE_LOG_THROTTLE_MS = 5000;
 }
 
  ////////////////// PathGenerator //////////////////
@@ -144,6 +160,7 @@ PathGenerator::PathGenerator(WorldObject const* owner) :
     _polyLength(0), _type(PATHFIND_BLANK), _pathTypeBeforeForceDest(0),
     _useStraightPath(false), _forceDestination(false),
     _slopeCheck(false), _pointPathLimit(MAX_POINT_PATH_LENGTH), _useRaycast(false),
+    _obstacleLogTime(0), _obstacleFilteredLogTime(0),
     _endPosition(G3D::Vector3::zero()), _source(owner), _navMesh(nullptr),
     _navMeshQuery(nullptr)
 {
@@ -1005,9 +1022,17 @@ bool PathGenerator::TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector
 }
 
 // Check a routed path against dynamic game object collision (Pathfinder.DynamicObstacles):
-// intact gates, walls and towers the baked navmesh never saw. On the first blocked segment
+// intact gates, walls and towers the baked navmesh never saw. On the first blocking segment
 // either truncate the path there (mode 1: walk up to the obstacle and wait) or reject the
 // whole route (mode 2, or when the very first segment is blocked).
+//
+// Only structural templates block (see OBSTACLE_BLOCKING_TYPE_* above): doors block while
+// closed - an opened gate drops to phase 0 and the intersection ray skips it - and
+// destructible buildings (Wintergrasp walls/towers/gates/doors) block always. Decorative and
+// objective GOs (banners, supplies, auras, traps, flag stand inscriptions...) are ignored so
+// units can still stand on and capture them; blocking on those stranded bots in hot reject
+// loops (observed in Alterac Valley). Unknown templates fail closed - a hit we cannot
+// classify stays an obstacle rather than silently turning the feature off.
 bool PathGenerator::HandleDynamicObstacles(uint32 mode)
 {
     Map* map = _source->GetMap();
@@ -1018,24 +1043,56 @@ bool PathGenerator::HandleDynamicObstacles(uint32 mode)
     uint32 const phasemask = _source->GetPhaseMask();
 
     size_t firstBlocked = _pathPoints.size();
+    uint32 blockedEntry = 0;
+    char const* blockedName = nullptr;
     for (size_t i = 0; i + 1 < _pathPoints.size(); ++i)
     {
         G3D::Vector3 const& from = _pathPoints[i];
         G3D::Vector3 const& to = _pathPoints[i + 1];
-        if (!map->GetDynamicMapTree().isInLineOfSight(from.x, from.y, from.z + halfBody,
-                to.x, to.y, to.z + halfBody, phasemask, VMAP::ModelIgnoreFlags::Nothing))
+        GameObjectModel const* hitModel = nullptr;
+        if (!map->GetDynamicMapTree().getFirstModelHit(from.x, from.y, from.z + halfBody,
+                to.x, to.y, to.z + halfBody, phasemask, VMAP::ModelIgnoreFlags::Nothing, hitModel))
+            continue;
+
+        uint32 const entry = hitModel->GetOwnerEntry();
+        GameObjectTemplate const* tmpl = entry ? sObjectMgr->GetGameObjectTemplate(entry) : nullptr;
+        if (tmpl && tmpl->type != OBSTACLE_BLOCKING_TYPE_DOOR && tmpl->type != OBSTACLE_BLOCKING_TYPE_DESTRUCTIBLE)
         {
-            firstBlocked = i;
-            break;
+            // Non-structural GO (banners, chests, auras, ...): not an obstacle, keep scanning.
+            uint32 const now = getMSTime();
+            if (getMSTimeDiff(_obstacleFilteredLogTime, now) >= OBSTACLE_LOG_THROTTLE_MS)
+            {
+                _obstacleFilteredLogTime = now;
+                LOG_DEBUG("movement", "PathGenerator: ignoring decorative GO {} type {} at segment {} for {}",
+                    entry, tmpl->type, i, _source->GetGUID().ToString());
+            }
+
+            continue;
         }
+
+        firstBlocked = i;
+        blockedEntry = entry;
+        blockedName = tmpl ? tmpl->name.c_str() : nullptr;
+        break;
     }
 
     if (firstBlocked == _pathPoints.size())
         return false;
 
     bool const truncate = mode < 2 && firstBlocked > 0;
-    LOG_DEBUG("movement", "PathGenerator: dynamic obstacle at segment {} for {} ({})",
-        firstBlocked, _source->GetGUID().ToString(), truncate ? "truncate" : "reject");
+
+    // Throttled: a blocked unit re-paths every tick; unthrottled this floods the log
+    // (observed ~150k lines/15min in a Wintergrasp test with segment-0 hot loops).
+    uint32 const now = getMSTime();
+    if (getMSTimeDiff(_obstacleLogTime, now) >= OBSTACLE_LOG_THROTTLE_MS)
+    {
+        _obstacleLogTime = now;
+        LOG_DEBUG("movement", "PathGenerator: dynamic obstacle at segment {} for {} ({}) map {}",
+            firstBlocked, _source->GetGUID().ToString(), truncate ? "truncate" : "reject", map->GetId());
+        LOG_DEBUG("movement", "PathGenerator:   unit ({:.1f},{:.1f},{:.1f}) blocked by GO {} ({})",
+            _source->GetPositionX(), _source->GetPositionY(), _source->GetPositionZ(), blockedEntry,
+            blockedName ? blockedName : "unknown");
+    }
 
     if (truncate)
     {

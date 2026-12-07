@@ -46,6 +46,12 @@ public:
 
     [[nodiscard]] bool isInLineOfSight(float x1, float y1, float z1, float x2, float y2, float z2, uint32 phasemask, VMAP::ModelIgnoreFlags ignoreFlags) const;
 
+    // Like isInLineOfSight, but on a hit reports the first blocking GameObjectModel
+    // (nullptr and false when the line is clear).
+    [[nodiscard]] bool getFirstModelHit(float x1, float y1, float z1, float x2, float y2, float z2,
+                                        uint32 phasemask, VMAP::ModelIgnoreFlags ignoreFlags,
+                                        GameObjectModel const*& hitModel) const;
+
     bool GetIntersectionTime(uint32 phasemask, G3D::Ray const& ray, G3D::Vector3 const& endPos, float& maxDist) const;
 
     bool GetAreaAndLiquidData(float x, float y, float z, uint32 phasemask, Optional<uint8> reqLiquidType, VMAP::AreaAndLiquidData& data) const;

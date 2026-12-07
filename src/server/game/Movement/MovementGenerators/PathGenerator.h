@@ -163,6 +163,8 @@ class PathGenerator
         bool _slopeCheck;       // when set, it skips paths with too high slopes (doesn't work with _useStraightPath)
         uint32 _pointPathLimit; // limit point path size; min(this, MAX_POINT_PATH_LENGTH)
         bool _useRaycast;       // use raycast if true for a straight line path
+        uint32 _obstacleLogTime;         // getMSTime of the last dynamic-obstacle log (throttle)
+        uint32 _obstacleFilteredLogTime; // getMSTime of the last ignored-decorative-obstacle log (throttle)
 
         G3D::Vector3 _startPosition;        // {x, y, z} of current location
         G3D::Vector3 _endPosition;          // {x, y, z} of the destination

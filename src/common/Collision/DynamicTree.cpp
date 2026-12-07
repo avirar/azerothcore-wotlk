@@ -147,7 +147,7 @@ void DynamicMapTree::update(uint32 t_diff)
 struct DynamicTreeIntersectionCallback
 {
     DynamicTreeIntersectionCallback(uint32 phasemask, VMAP::ModelIgnoreFlags ignoreFlags) :
-        _didHit(false), _phaseMask(phasemask), _ignoreFlags(ignoreFlags) { }
+        _didHit(false), _phaseMask(phasemask), _ignoreFlags(ignoreFlags), _hitModel(nullptr) { }
 
     bool operator()(G3D::Ray const& r, GameObjectModel const& obj, float& distance, bool stopAtFirstHit)
     {
@@ -155,6 +155,8 @@ struct DynamicTreeIntersectionCallback
         if (result)
         {
             _didHit = result;
+            if (!_hitModel)
+                _hitModel = &obj;
         }
         return result;
     }
@@ -164,10 +166,16 @@ struct DynamicTreeIntersectionCallback
         return _didHit;
     }
 
+    [[nodiscard]] GameObjectModel const* hitModel() const
+    {
+        return _hitModel;
+    }
+
 private:
     bool _didHit;
     uint32 _phaseMask;
     VMAP::ModelIgnoreFlags _ignoreFlags;
+    GameObjectModel const* _hitModel;
 };
 
 struct DynamicTreeLocationInfoCallback
@@ -276,6 +284,29 @@ bool DynamicMapTree::isInLineOfSight(float x1, float y1, float z1, float x2, flo
     impl->intersectRay(r, callback, maxDist, v2, true);
 
     return !callback.didHit();
+}
+
+bool DynamicMapTree::getFirstModelHit(float x1, float y1, float z1, float x2, float y2, float z2,
+                                      uint32 phasemask, VMAP::ModelIgnoreFlags ignoreFlags,
+                                      GameObjectModel const*& hitModel) const
+{
+    hitModel = nullptr;
+
+    G3D::Vector3 v1(x1, y1, z1), v2(x2, y2, z2);
+
+    float maxDist = (v2 - v1).magnitude();
+
+    if (!G3D::fuzzyGt(maxDist, 0))
+    {
+        return false;
+    }
+
+    G3D::Ray r(v1, (v2 - v1) / maxDist);
+    DynamicTreeIntersectionCallback callback(phasemask, ignoreFlags);
+    impl->intersectRay(r, callback, maxDist, v2, true);
+
+    hitModel = callback.hitModel();
+    return hitModel != nullptr;
 }
 
 float DynamicMapTree::getHeight(float x, float y, float z, float maxSearchDist, uint32 phasemask) const

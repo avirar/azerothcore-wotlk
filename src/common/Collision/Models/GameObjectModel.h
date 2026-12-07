@@ -44,6 +44,7 @@ public:
     [[nodiscard]] virtual bool IsSpawned() const = 0;
     [[nodiscard]] virtual bool IsTransport() const { return false; }
     [[nodiscard]] virtual uint32 GetDisplayId() const = 0;
+    [[nodiscard]] virtual uint32 GetEntry() const { return 0; }
     [[nodiscard]] virtual uint32 GetPhaseMask() const = 0;
     [[nodiscard]] virtual G3D::Vector3 GetPosition() const = 0;
     [[nodiscard]] virtual float GetOrientation() const = 0;
@@ -70,6 +71,10 @@ public:
 
     [[nodiscard]] bool isEnabled() const { return phasemask != 0; }
     [[nodiscard]] bool IsMapObject() const { return isWmo; }
+
+    // Entry of the owning GameObject (0 when the owner provides none) - lets collision consumers
+    // identify what blocked them, e.g. filtering by gameobject_template.type.
+    [[nodiscard]] uint32 GetOwnerEntry() const { return owner ? owner->GetEntry() : 0; }
 
     bool intersectRay(G3D::Ray const& Ray, float& MaxDist, bool StopAtFirstHit, uint32 ph_mask, VMAP::ModelIgnoreFlags ignoreFlags) const;
     bool GetLocationInfo(G3D::Vector3 const& point, VMAP::LocationInfo& info, uint32 ph_mask) const;
