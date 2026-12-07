@@ -22,6 +22,7 @@
 #include "ModelInstance.h"
 #include "PathCommon.h"
 #include "VMapMgr2.h"
+#include "WorldModelStore.h"
 #include <vector>
 #include <map>
 
@@ -86,10 +87,11 @@ namespace MMAP
 
     uint32 const MAP_VERSION_MAGIC = 9;
 
-    TerrainBuilder::TerrainBuilder(std::string const& dataDirPath, bool skipLiquid) :
+    TerrainBuilder::TerrainBuilder(std::string const& dataDirPath, bool skipLiquid, std::vector<ObjectInjection> const& objectInjections) :
                 m_skipLiquid (skipLiquid),
                 m_mapsPath((std::filesystem::path(dataDirPath) / "maps").string()),
-                m_vmapsPath((std::filesystem::path(dataDirPath) / "vmaps").string())
+                m_vmapsPath((std::filesystem::path(dataDirPath) / "vmaps").string()),
+                m_objectInjections(objectInjections)
     {
     }
 
@@ -674,7 +676,7 @@ namespace MMAP
     }
 
     /**************************************************************************/
-    bool TerrainBuilder::loadVMap(uint32 mapID, uint32 tileX, uint32 tileY, MeshData& meshData)
+    bool TerrainBuilder::loadVMap(uint32 mapID, uint32 tileX, uint32 tileY, MeshData& meshData, bool injectObjects)
     {
         std::string const mapFileName = VMapMgr2::getMapFileName(mapID);
         std::unique_ptr<StaticMapTree> staticTree = std::make_unique<StaticMapTree>(mapID, m_vmapsPath);
@@ -824,6 +826,52 @@ namespace MMAP
                 }
             }
         } while (false);
+
+        // Injected object geometry: runtime-spawned game objects (e.g. the Wintergrasp
+        // fortress walls/towers/gates) that the static vmap world never contained. Every
+        // entry for this map is appended to this tile's mesh data; Recast clips to the tile
+        // bounds while rasterizing, so each built tile receives the structures it covers.
+        if (injectObjects)
+        {
+            for (auto const& inj : m_objectInjections)
+            {
+                if (inj.mapId != mapID)
+                    continue;
+
+                auto worldModel = sWorldModelStore->AcquireModelInstance(m_vmapsPath + "/", inj.name,
+                    inj.name.find(".m2") != std::string::npos ? VMAP::ModelFlags::MOD_M2 : VMAP::ModelFlags::MOD_WORLDSPAWN);
+                if (!worldModel)
+                {
+                    printf("WARNING: injected object model '%s' not found under '%s' - skipped\n",
+                           inj.name.c_str(), m_vmapsPath.c_str());
+                    continue;
+                }
+
+                std::vector<GroupModel> groupModels;
+                worldModel->GetGroupModels(groupModels);
+
+                // Orientation mirrors the server's GameObject placement (yaw around Z). The
+                // position needs NO pre-shift: transform() mirrors x/y and copyVertices()
+                // swaps x/y, so the final recast coordinate is (-x, -y, z).
+                G3D::Matrix3 rotation = G3D::Matrix3::fromEulerAnglesZYX(inj.o, 0, 0);
+                G3D::Vector3 position(-inj.x, -inj.y, inj.z);
+
+                for (auto& groupModel : groupModels)
+                {
+                    std::vector<G3D::Vector3> tempVertices;
+                    std::vector<MeshTriangle> tempTriangles;
+                    WmoLiquid* liquid = nullptr;
+                    groupModel.GetMeshData(tempVertices, tempTriangles, liquid);
+
+                    std::vector<G3D::Vector3> transformedVertices;
+                    transform(tempVertices, transformedVertices, inj.scale, rotation, position);
+
+                    int offset = meshData.solidVerts.size() / 3;
+                    copyVertices(transformedVertices, meshData.solidVerts);
+                    copyIndices(tempTriangles, meshData.solidTris, offset, false);
+                }
+            }
+        }
 
         return retval;
     }

@@ -204,6 +204,33 @@ namespace MMAP
             _offmeshConnections.clear();
         }
 
+        // Injected object geometry: runtime-spawned game objects absent from the static world
+        // data (e.g. the Wintergrasp fortress structures), appended to every tile of their map.
+        _objectInjections.clear();
+        if (mmapsNode.contains("objectInjections") && mmapsNode["objectInjections"].is_sequence())
+        {
+            for (auto const& mapEntry : mmapsNode["objectInjections"])
+            {
+                if (!mapEntry.contains("mapId") || !mapEntry.contains("models") || !mapEntry["models"].is_sequence())
+                    continue;
+
+                uint32 mapId = mapEntry["mapId"].get_value<uint32>();
+                for (auto const& modelEntry : mapEntry["models"])
+                {
+                    ObjectInjection inj;
+                    inj.mapId = mapId;
+                    tryString(modelEntry, "name", inj.name);
+                    tryFloat(modelEntry, "x", inj.x);
+                    tryFloat(modelEntry, "y", inj.y);
+                    tryFloat(modelEntry, "z", inj.z);
+                    tryFloat(modelEntry, "o", inj.o);
+                    tryFloat(modelEntry, "scale", inj.scale);
+                    if (!inj.name.empty())
+                        _objectInjections.push_back(std::move(inj));
+                }
+            }
+        }
+
         std::string dataDirPath;
         tryString(mmapsNode, "dataDir", dataDirPath);
         _dataDir = dataDirPath;

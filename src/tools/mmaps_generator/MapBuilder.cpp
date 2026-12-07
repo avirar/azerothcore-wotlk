@@ -64,7 +64,7 @@ namespace MMAP
             m_workerThread(&TileBuilder::WorkerThread, this),
             m_rcContext(nullptr)
     {
-        m_terrainBuilder = new TerrainBuilder(m_mapBuilder->getConfig().DataDirPath(), skipLiquid);
+        m_terrainBuilder = new TerrainBuilder(m_mapBuilder->getConfig().DataDirPath(), skipLiquid, m_mapBuilder->getConfig().ObjectInjections());
         m_rcContext = new rcContext(false);
     }
 
@@ -96,7 +96,7 @@ namespace MMAP
 
         _cancelationToken    (false)
     {
-        m_terrainBuilder = new TerrainBuilder(config->DataDirPath(), config->ShouldSkipLiquid());
+        m_terrainBuilder = new TerrainBuilder(config->DataDirPath(), config->ShouldSkipLiquid(), config->ObjectInjections());
 
         m_rcContext = new rcContext(false);
 
@@ -496,7 +496,7 @@ namespace MMAP
         m_terrainBuilder->loadMap(mapID, tileX, tileY, meshData);
 
         // get model data
-        m_terrainBuilder->loadVMap(mapID, tileY, tileX, meshData);
+        m_terrainBuilder->loadVMap(mapID, tileY, tileX, meshData, true);
 
         // if there is no data, give up now
         if (!meshData.solidVerts.size() && !meshData.liquidVerts.size())

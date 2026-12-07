@@ -57,6 +57,20 @@ namespace MMAP
         MmapTileRecastConfig toMMAPTileRecastConfig() const;
     };
 
+    // Geometry of runtime-spawned game objects injected into the baked navmesh. The static
+    // world data never contained them (e.g. the Wintergrasp fortress structures BattlefieldWG
+    // spawns at battle start), so no tile of the baked mmap covers their surfaces. Each entry
+    // is appended to every tile built for its map; Recast clips to the tile bounds.
+    struct ObjectInjection {
+        uint32 mapId = 0;
+        std::string name;   // model file name as listed in GameObjectModels.dtree, e.g. "Wg_Wall01.wmo"
+        float x = 0.0f;     // world spawn position
+        float y = 0.0f;
+        float z = 0.0f;
+        float o = 0.0f;     // orientation, radians, yaw around Z - the server's GameObject convention
+        float scale = 1.0f;
+    };
+
     class Config {
     public:
         static std::optional<Config> FromFile(std::string_view configFile);
@@ -77,6 +91,8 @@ namespace MMAP
         std::string DataDirPath() const { return _dataDir.string(); }
 
         std::vector<std::string> const& OffMeshConnections() const { return _offmeshConnections; }
+
+        std::vector<ObjectInjection> const& ObjectInjections() const { return _objectInjections; }
 
     private:
         explicit Config();
@@ -159,6 +175,7 @@ namespace MMAP
         std::filesystem::path _dataDir;
 
         std::vector<std::string> _offmeshConnections;
+        std::vector<ObjectInjection> _objectInjections;
     };
 }
 

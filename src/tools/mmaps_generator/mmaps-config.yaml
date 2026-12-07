@@ -27,6 +27,175 @@ mmapsConfig:
     - "562 31,20 (6234.474121 256.563721 11.063726) (6230.162598 251.681976 11.199670) 2.1"
     - "562 31,20 (6242.273926 266.697540 11.090456) (6246.688965 272.064819 11.235604) 2.1"
 
+  # Injected object geometry: runtime-spawned structures the baked world never saw.
+  # The Wintergrasp fortress pieces (WGGameObjectBuilding in BattlefieldWG.h, spawned
+  # at battle start) get their client WMO geometry baked into the navmesh here, like
+  # any static object. name = model file under the vmaps dir (GameObjectModels.dtree);
+  # x/y/z/o = server spawn transform (o = yaw in radians); scale optional (default 1).
+  objectInjections:
+    - mapId: 571
+      models:
+        - name: "Wg_Wall01.wmo"
+          x: 5371.46
+          y: 3047.47
+          z: 407.571
+          o: 3.14159
+        - name: "Wg_Wall01.wmo"
+          x: 5331.26
+          y: 3047.1
+          z: 407.923
+          o: 0.052359
+        - name: "Wg_Wall01.wmo"
+          x: 5385.84
+          y: 2909.49
+          z: 409.713
+          o: 0.00872
+        - name: "Wg_Wall01.wmo"
+          x: 5384.45
+          y: 2771.84
+          z: 410.27
+          o: 3.14159
+        - name: "Wg_Wall01.wmo"
+          x: 5371.44
+          y: 2630.61
+          z: 408.816
+          o: 3.13286
+        - name: "Wg_Wall01.wmo"
+          x: 5301.84
+          y: 2909.09
+          z: 409.866
+          o: 0.008724
+        - name: "Wg_Wall01.wmo"
+          x: 5301.06
+          y: 2771.41
+          z: 409.901
+          o: 3.14159
+        - name: "Wg_Wall01.wmo"
+          x: 5280.2
+          y: 2995.58
+          z: 408.825
+          o: 1.61443
+        - name: "Wg_Wall01.wmo"
+          x: 5279.14
+          y: 2956.02
+          z: 408.604
+          o: 1.5708
+        - name: "Wg_Wall01.wmo"
+          x: 5278.69
+          y: 2882.51
+          z: 409.539
+          o: 1.5708
+        - name: "Wg_Wall01.wmo"
+          x: 5279.5
+          y: 2798.94
+          z: 409.998
+          o: 1.5708
+        - name: "Wg_Wall01.wmo"
+          x: 5279.94
+          y: 2724.77
+          z: 409.945
+          o: 1.56207
+        - name: "Wg_Wall01.wmo"
+          x: 5279.6
+          y: 2683.79
+          z: 409.849
+          o: 1.55334
+        - name: "Wg_Wall01.wmo"
+          x: 5330.96
+          y: 2630.78
+          z: 409.283
+          o: 3.13286
+        - name: "Wg_Wall01.wmo"
+          x: 5256.08
+          y: 2933.96
+          z: 409.357
+          o: 3.13286
+        - name: "Wg_Wall01.wmo"
+          x: 5257.46
+          y: 2747.33
+          z: 409.743
+          o: -3.13286
+        - name: "Wg_Wall01.wmo"
+          x: 5214.96
+          y: 2934.09
+          z: 409.19
+          o: -0.008724
+        - name: "Wg_Wall01.wmo"
+          x: 5215.82
+          y: 2747.57
+          z: 409.188
+          o: -3.13286
+        - name: "Wg_Wall01.wmo"
+          x: 5162.27
+          y: 2883.04
+          z: 410.256
+          o: 1.57952
+        - name: "Wg_Wall01.wmo"
+          x: 5163.72
+          y: 2799.84
+          z: 409.227
+          o: 1.57952
+        - name: "Wg_Tower01.wmo"
+          x: 5281.15
+          y: 3044.59
+          z: 407.843
+          o: 3.11539
+        - name: "Wg_Tower01.wmo"
+          x: 5163.76
+          y: 2932.23
+          z: 409.19
+          o: 3.12412
+        - name: "Wg_Tower01.wmo"
+          x: 5166.4
+          y: 2748.37
+          z: 409.188
+          o: -1.5708
+        - name: "Wg_Tower01.wmo"
+          x: 5281.19
+          y: 2632.48
+          z: 409.099
+          o: -1.58825
+        - name: "Wg_Wall02.wmo"
+          x: 5343.29
+          y: 2908.86
+          z: 409.576
+          o: 0.008724
+        - name: "Wg_Wall02.wmo"
+          x: 5342.72
+          y: 2771.39
+          z: 409.625
+          o: 3.14159
+        - name: "Wg_Wall02.wmo"
+          x: 5279.13
+          y: 2840.8
+          z: 409.783
+          o: 1.57952
+        - name: "Wg_Tower02.wmo"
+          x: 4557.17
+          y: 3623.94
+          z: 395.883
+          o: 1.67552
+        - name: "Wg_Tower02.wmo"
+          x: 4398.17
+          y: 2822.5
+          z: 405.627
+          o: -3.12412
+        - name: "Wg_Tower02.wmo"
+          x: 4459.1
+          y: 1944.33
+          z: 434.991
+          o: -2.00276
+        - name: "Wg_Gate01.wmo"
+          x: 5162.99
+          y: 2841.23
+          z: 410.162
+          o: -3.13286
+        - name: "Wg_Keep_Door01.wmo"
+          x: 5397.11
+          y: 2841.54
+          z: 425.899
+          o: 3.14159
+
   meshSettings:
     # Here we have global config for recast navigation.
     # It's possible to override these data on map or tile level (see mapsOverrides).

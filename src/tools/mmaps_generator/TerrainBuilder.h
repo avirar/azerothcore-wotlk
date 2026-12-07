@@ -18,6 +18,7 @@
 #ifndef _MMAP_TERRAIN_BUILDER_H
 #define _MMAP_TERRAIN_BUILDER_H
 
+#include "Config.h"
 #include "WorldModel.h"
 
 #include "G3D/Array.h"
@@ -76,13 +77,13 @@ namespace MMAP
     class TerrainBuilder
     {
     public:
-        TerrainBuilder(std::string const& mapsPath, bool skipLiquid);
+        TerrainBuilder(std::string const& mapsPath, bool skipLiquid, std::vector<ObjectInjection> const& objectInjections = {});
         ~TerrainBuilder();
 
         TerrainBuilder(TerrainBuilder const& tb) = delete;
 
         void loadMap(uint32 mapID, uint32 tileX, uint32 tileY, MeshData& meshData);
-        bool loadVMap(uint32 mapID, uint32 tileX, uint32 tileY, MeshData& meshData);
+        bool loadVMap(uint32 mapID, uint32 tileX, uint32 tileY, MeshData& meshData, bool injectObjects = false);
         void loadOffMeshConnections(uint32 mapID, uint32 tileX, uint32 tileY, MeshData& meshData, std::vector<std::string> const& offMeshLines);
 
         [[nodiscard]] bool usesLiquids() const { return !m_skipLiquid; }
@@ -124,6 +125,7 @@ namespace MMAP
 
         std::string m_mapsPath;
         std::string m_vmapsPath;
+        std::vector<ObjectInjection> m_objectInjections;
     };
 }
 
