@@ -18,6 +18,7 @@
 #include "TargetedMovementGenerator.h"
 #include "Creature.h"
 #include "CreatureAI.h"
+#include "Log.h"
 #include "MoveSplineInit.h"
 #include "Pet.h"
 #include "Player.h"
@@ -106,6 +107,13 @@ bool ChaseMovementGenerator<T>::DispatchSplineToPosition(T* owner, float x, floa
 
     if (owner->IsHovering())
         owner->UpdateAllowedPositionZ(x, y, z);
+
+    // Diagnostic: dispatching from below the floor = an earlier chord cut sank the follower/pet.
+    float const floorZ = owner->GetFloorZ();
+    if (owner->GetPositionZ() < floorZ - 0.15f)
+        LOG_DEBUG("movement", "TargetedMovement: {} dispatches from {:.2f} yd below floor ({:.2f}) at ({:.1f},{:.1f},{:.1f})",
+            owner->GetGUID().ToString(), floorZ - owner->GetPositionZ(), floorZ,
+            owner->GetPositionX(), owner->GetPositionY(), owner->GetPositionZ());
 
     auto isPathUsable = [&]()
     {

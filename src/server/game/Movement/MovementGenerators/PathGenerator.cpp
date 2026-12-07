@@ -130,6 +130,9 @@ namespace
     constexpr float DYNAMIC_CROSSING_STEP = 0.5f;        // horizontal sample spacing, yards
     constexpr float DYNAMIC_CROSSING_PROBE_DIST = 6.0f;  // ground probe reach below its start, yards
     constexpr float DYNAMIC_CROSSING_MAX_STEP = 1.0f;    // largest ground delta between samples, yards
+    constexpr float DYNAMIC_CROSSING_REFINE_STEP = 0.05f; // smallest endpoint |Δz| considered for subdivision, yards
+    constexpr float DYNAMIC_CROSSING_REFINE_EPS = 0.03f;  // chord-vs-surface deviation needing subdivision, yards
+    constexpr uint32 DYNAMIC_CROSSING_REFINE_PASSES = 2;  // bisection passes over subdivided segments
 }
 
  ////////////////// PathGenerator //////////////////
@@ -816,15 +819,9 @@ bool PathGenerator::TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector
     // tree directly (precise hit height, VMAP_INVALID_HEIGHT_VALUE on miss).
     StaticVMapCollisionData const& staticTree = map->GetMapCollisionData().GetStaticTree();
 
-    for (uint32 i = 0; i <= sampleCount; ++i)
+    // Highest surface hit probing down from zAbove (static vmap + dynamic GO tree).
+    auto const probeGround = [&](float x, float y, float zAbove) -> float
     {
-        float const t = std::min(1.0f, i * DYNAMIC_CROSSING_STEP / dist2D);
-        float const x = startPos.x + dx * t;
-        float const y = startPos.y + dy * t;
-
-        // Probe down from just above the last accepted ground: reaches walkable steps without
-        // seeing the lakebed far below a missing bridge.
-        float const zAbove = (i == 0 ? startPos.z : prevGround) + Z_OFFSET_FIND_HEIGHT;
         float ground = INVALID_HEIGHT;
 
         float const vmapZ = staticTree.getHeight(x, y, zAbove, DYNAMIC_CROSSING_PROBE_DIST);
@@ -837,6 +834,20 @@ bool PathGenerator::TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector
         if (map->GetDynamicMapTree().GetObjectHitPos(phasemask, dynStart, dynEnd, dynHit, 0.0f) &&
             dynHit.z > ground)
             ground = dynHit.z;
+
+        return ground;
+    };
+
+    for (uint32 i = 0; i <= sampleCount; ++i)
+    {
+        float const t = std::min(1.0f, i * DYNAMIC_CROSSING_STEP / dist2D);
+        float const x = startPos.x + dx * t;
+        float const y = startPos.y + dy * t;
+
+        // Probe down from just above the last accepted ground: reaches walkable steps without
+        // seeing the lakebed far below a missing bridge.
+        float const zAbove = (i == 0 ? startPos.z : prevGround) + Z_OFFSET_FIND_HEIGHT;
+        float const ground = probeGround(x, y, zAbove);
 
         if (ground <= INVALID_HEIGHT || (i > 0 && std::fabs(ground - prevGround) > DYNAMIC_CROSSING_MAX_STEP))
             break;
@@ -862,8 +873,42 @@ bool PathGenerator::TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector
         return false;
     }
 
+    // The unit walks linear interpolation between path points; on stepped or contoured
+    // surfaces (deck seams, trapdoor contours) the chord between two ground hits can cut
+    // below the surface and sink it. Subdivide segments whose chord deviates from the real
+    // ground so the polyline tracks the surface instead of cutting through it.
+    Movement::PointsArray refined = std::move(points);
+    for (uint32 pass = 0; pass < DYNAMIC_CROSSING_REFINE_PASSES; ++pass)
+    {
+        Movement::PointsArray next;
+        next.reserve(refined.size() * 2);
+        for (size_t i = 0; i + 1 < refined.size(); ++i)
+        {
+            next.push_back(refined[i]);
+
+            G3D::Vector3 const& a = refined[i];
+            G3D::Vector3 const& b = refined[i + 1];
+            if (std::fabs(b.z - a.z) <= DYNAMIC_CROSSING_REFINE_STEP)
+                continue;
+
+            float const mx = (a.x + b.x) * 0.5f;
+            float const my = (a.y + b.y) * 0.5f;
+            float const chord = (a.z + b.z) * 0.5f;
+            float const ground = probeGround(mx, my, std::max(a.z, b.z) + Z_OFFSET_FIND_HEIGHT);
+
+            // Insert the real surface only where the chord truly cuts it. The sanity bound
+            // skips midpoints far below both ends (e.g. lakebed under a narrow cleft the
+            // unit's capsule bridges anyway) or far above (railings).
+            if (ground > INVALID_HEIGHT && std::fabs(ground - chord) > DYNAMIC_CROSSING_REFINE_EPS &&
+                std::fabs(ground - chord) < DYNAMIC_CROSSING_MAX_STEP)
+                next.emplace_back(mx, my, ground);
+        }
+        next.push_back(refined.back());
+        refined = std::move(next);
+    }
+
     _polyLength = 0;
-    _pathPoints = std::move(points);
+    _pathPoints = std::move(refined);
     SetActualEndPosition(_pathPoints.back());
     // A ground-validated route, not an air/shortcut one: mark it PATHFIND_NORMAL so consumers
     // that gate walkability on that bit — and reject PATHFIND_NOT_USING_PATH as unvalidated —
@@ -873,6 +918,36 @@ bool PathGenerator::TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector
     LOG_DEBUG("movement",
         "PathGenerator: dynamic crossing accepted for {} (mode {}, map {}, {:.1f} yd from {:.0f},{:.0f},{:.0f})",
         _source->GetGUID().ToString(), mode, map->GetId(), dist2D, startPos.x, startPos.y, startPos.z);
+
+    // Geometry of the followed polyline after refinement: residual steps are chords the unit
+    // can still cut (sink diagnostic) — log the profile and the steepest segment.
+    float minGround = _pathPoints.front().z;
+    float maxGround = minGround;
+    float maxStep = 0.0f;
+    uint32 steepestSeg = 0;
+    float steepestFrom = 0.0f;
+    float steepestTo = 0.0f;
+    for (size_t i = 1; i < _pathPoints.size(); ++i)
+    {
+        minGround = std::min(minGround, _pathPoints[i].z);
+        maxGround = std::max(maxGround, _pathPoints[i].z);
+        float const dz = std::fabs(_pathPoints[i].z - _pathPoints[i - 1].z);
+        if (dz > maxStep)
+        {
+            maxStep = dz;
+            steepestSeg = uint32(i - 1);
+            steepestFrom = _pathPoints[i - 1].z;
+            steepestTo = _pathPoints[i].z;
+        }
+    }
+
+    LOG_DEBUG("movement", "PathGenerator: crossing geometry for {}: {} pts, z {:.2f}-{:.2f}, max step {:.2f}",
+        _source->GetGUID().ToString(), _pathPoints.size(), minGround, maxGround, maxStep);
+
+    if (maxStep > 0.2f)
+        LOG_DEBUG("movement", "PathGenerator: steepest crossing segment for {}: {}-{} z {:.2f}->{:.2f}",
+            _source->GetGUID().ToString(), steepestSeg, steepestSeg + 1, steepestFrom, steepestTo);
+
     return true;
 }
 

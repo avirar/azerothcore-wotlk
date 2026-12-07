@@ -18,6 +18,7 @@
 #include "PointMovementGenerator.h"
 #include "Creature.h"
 #include "CreatureAI.h"
+#include "Log.h"
 #include "MoveSpline.h"
 #include "MoveSplineInit.h"
 #include "ObjectAccessor.h"
@@ -52,6 +53,15 @@ void PointMovementGenerator<T>::DoInitialize(T* unit)
     }
 
     i_recalculateSpeed = false;
+
+    // Diagnostic: starting a move below the unit's floor means an earlier spline chord cut
+    // through a deck/terrain step; log the depth to correlate sinks with crossing geometry.
+    float const floorZ = unit->GetFloorZ();
+    if (unit->GetPositionZ() < floorZ - 0.15f)
+        LOG_DEBUG("movement", "PointMovement: {} starts move {:.2f} yd below floor ({:.2f}) at ({:.1f},{:.1f},{:.1f})",
+            unit->GetGUID().ToString(), floorZ - unit->GetPositionZ(), floorZ,
+            unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ());
+
     Movement::MoveSplineInit init(unit);
 
     if (_reverseOrientation)
@@ -75,6 +85,8 @@ void PointMovementGenerator<T>::DoInitialize(T* unit)
             // fly through floors, walls and decks. Stand still; the caller re-plans.
             // (Chase/Follow generators stop on path failure the same way.)
             _pathUnavailable = true;
+            LOG_DEBUG("movement", "PointMovement: no usable path for {} to ({:.1f},{:.1f},{:.1f}), standing still",
+                unit->GetGUID().ToString(), i_x, i_y, i_z);
             unit->StopMoving();
             return;
         }
