@@ -850,10 +850,12 @@ namespace MMAP
                 std::vector<GroupModel> groupModels;
                 worldModel->GetGroupModels(groupModels);
 
-                // Orientation mirrors the server's GameObject placement (yaw around Z). The
-                // position needs NO pre-shift: transform() mirrors x/y and copyVertices()
-                // swaps x/y, so the final recast coordinate is (-x, -y, z).
-                G3D::Matrix3 rotation = G3D::Matrix3::fromEulerAnglesZYX(inj.o, 0, 0);
+                // Recast/detour tile space is (worldY, altitude, worldX): the server queries paths
+                // with {y, z, x} (PathGenerator::BuildPolyPath) and loads tiles untransformed.
+                // transform() mirrors x/y and copyVertices() pushes (y, z, x); to land a model at
+                // its world spawn (x, y, z) with yaw o, the pipe needs position (-x, -y, z) and a
+                // Z rotation of (pi - o), since fromEulerAnglesZYX(t, 0, 0) rotates by -t.
+                G3D::Matrix3 rotation = G3D::Matrix3::fromEulerAnglesZYX(G3D::pi() - inj.o, 0, 0);
                 G3D::Vector3 position(-inj.x, -inj.y, inj.z);
 
                 for (auto& groupModel : groupModels)
