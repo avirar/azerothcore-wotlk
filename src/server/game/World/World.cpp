@@ -66,6 +66,7 @@
 #include "MapMgr.h"
 #include "Metric.h"
 #include "MotdMgr.h"
+#include "NavmeshOverlay.h"
 #include "ObjectMgr.h"
 #include "Opcodes.h"
 #include "OutdoorPvPMgr.h"
@@ -602,6 +603,10 @@ void World::SetInitialWorldSettings()
 
     LOG_INFO("server.loading", "Loading Creature Linked Respawn...");
     sObjectMgr->LoadLinkedRespawn();                             // must be after LoadCreatures(), LoadGameObjects()
+
+    LOG_INFO("server.loading", "Loading Navmesh Overlay Patches...");
+    if (sWorld->getBoolConfig(CONFIG_PATHFINDER_NAVMESH_OVERLAY))
+        NavmeshOverlayMgr::instance()->Load();
 
     LOG_INFO("server.loading", "Loading Weather Data...");
     WeatherMgr::LoadWeatherData();

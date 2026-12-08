@@ -1536,6 +1536,22 @@ Pathfinder.DynamicCrossingMaxDistance = 60
 Pathfinder.DynamicObstacles = 0
 
 #
+#    Pathfinder.NavmeshOverlay
+#        Description: Splice per-state overlay patches (navmesh_overlay_patch table, baked
+#                     offline from the client's own per-state collision models) into navmesh
+#                     routes across breached Wintergrasp structures: when a damaged or
+#                     destroyed wall/door is actually bridged by the query, a validated
+#                     crossing route replaces a truncated base route regardless of length,
+#                     or wins over a complete base route when it is at most 1.1x its length.
+#                     Intact structures carry no patch and keep blocking like the static
+#                     bake. Only consulted on maps that have patch rows and on Wintergrasp
+#                     zone scripts that report the structure state; the patch table is not
+#                     loaded at all while disabled.
+#        Default:     0 - (Disabled, breached spans stay truncated in the baked navmesh)
+#
+Pathfinder.NavmeshOverlay = 0
+
+#
 #    PreloadAllNonInstancedMapGrids
 #        Description: Preload all grids on all non-instanced maps. This will take a great amount
 #                     of additional RAM (ca. 9 GB) and causes the server to take longer to start,

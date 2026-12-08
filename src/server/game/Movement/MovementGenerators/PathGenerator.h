@@ -195,6 +195,12 @@ class PathGenerator
         void BuildShortcut();
         bool TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector3 const& endPos);
         bool HandleDynamicObstacles(uint32 mode);
+        // Per-state navmesh overlay: splice validated crossing routes over breached
+        // fortress spans (navmesh_overlay_patch) when an active patch bridges the query.
+        // polyType is updated when the overlay route replaces the base route.
+        bool TryNavmeshOverlay(G3D::Vector3 const& startPos, G3D::Vector3 const& endPos, uint32& polyType);
+        // One navmesh leg for the overlay splice; leaves the route being finalized untouched.
+        bool NavmeshLegPath(G3D::Vector3 const& from, G3D::Vector3 const& to, Movement::PointsArray& out);
 
         [[nodiscard]] NavTerrain GetNavTerrain(float x, float y, float z) const;
         void CreateFilter();

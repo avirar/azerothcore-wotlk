@@ -16,6 +16,8 @@
  */
 
 #include "PathGenerator.h"
+#include "BattlefieldMgr.h"
+#include "BattlefieldWG.h"
 #include "Creature.h"
 #include "DetourCommon.h"
 #include "GameObjectModel.h"
@@ -24,6 +26,7 @@
 #include "MMapMgr.h"
 #include "Map.h"
 #include "Metric.h"
+#include "NavmeshOverlay.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "Timer.h"
@@ -33,6 +36,16 @@
 // Blades Edge Arena Ropes normalization
 namespace
 {
+    // Navmesh overlay patches and validated crossings compare route lengths; one helper
+    // for both so the comparison cannot drift.
+    float PolylineLength(Movement::PointsArray const& pts)
+    {
+        float len = 0.0f;
+        for (size_t i = 1; i < pts.size(); ++i)
+            len += (pts[i] - pts[i - 1]).length();
+        return len;
+    }
+
     constexpr float BLADE_EDGE_ROPE_SNAP_DIST = 1.5f;
     constexpr float BLADE_EDGE_ROPE_SNAP_DIST2 = BLADE_EDGE_ROPE_SNAP_DIST * BLADE_EDGE_ROPE_SNAP_DIST;
 
@@ -231,7 +244,14 @@ bool PathGenerator::CalculatePath(float x, float y, float z, float destX, float 
     // Forced-destination finalization (the pet master-follow "cheat") can overwrite the
     // navmesh result flags with NORMAL|NOT_USING_PATH. The hooks below must judge the
     // navmesh result: use the preserved pre-munge flags when finalization munged.
-    uint32 const polyType = _pathTypeBeforeForceDest ? _pathTypeBeforeForceDest : _type;
+    uint32 polyType = _pathTypeBeforeForceDest ? _pathTypeBeforeForceDest : _type;
+
+    // The baked navmesh never saw the breached spans of Wintergrasp either: per-state
+    // overlay patches bridge damaged/destroyed walls and doors so a complete route exists
+    // across a breach instead of a truncated one. Splice only when an active patch really
+    // bridges the query; the gates below then judge the resulting route.
+    if (sWorld->getBoolConfig(CONFIG_PATHFINDER_NAVMESH_OVERLAY) && !_useRaycast)
+        TryNavmeshOverlay(start, dest, polyType);
 
     // The navmesh never saw runtime-deployed geometry either: a routed path may cross intact
     // gates, walls or towers whose collision only dynamic game object models provide.
@@ -272,15 +292,7 @@ bool PathGenerator::CalculatePath(float x, float y, float z, float destX, float 
         float const directDist = (start - _endPosition).length();
         if (directDist >= DYNAMIC_CROSSING_STEP && directDist <= maxCrossDist)
         {
-            auto const polylineLength = [](Movement::PointsArray const& pts)
-            {
-                float len = 0.0f;
-                for (size_t i = 1; i < pts.size(); ++i)
-                    len += (pts[i] - pts[i - 1]).length();
-                return len;
-            };
-
-            float const navLen = polylineLength(_pathPoints);
+            float const navLen = PolylineLength(_pathPoints);
             if (navLen > directDist * DYNAMIC_CROSSING_DETOUR_FACTOR)
             {
                 Movement::PointsArray navRoute = _pathPoints;
@@ -288,7 +300,7 @@ bool PathGenerator::CalculatePath(float x, float y, float z, float destX, float 
                 uint32 const navPolyLength = _polyLength;
                 G3D::Vector3 const navActualEnd = _actualEndPosition;
 
-                if (TryDynamicCrossing(start, _endPosition) && polylineLength(_pathPoints) >= navLen)
+                if (TryDynamicCrossing(start, _endPosition) && PolylineLength(_pathPoints) >= navLen)
                 {
                     _pathPoints = std::move(navRoute);
                     _type = navType;
@@ -299,6 +311,93 @@ bool PathGenerator::CalculatePath(float x, float y, float z, float destX, float 
         }
     }
 
+    return true;
+}
+
+bool PathGenerator::NavmeshLegPath(G3D::Vector3 const& from, G3D::Vector3 const& to, Movement::PointsArray& out)
+{
+    // A leg is a plain navmesh query. BuildPolyPath writes its result into members, so
+    // snapshot the route being finalized and restore it afterwards.
+    Movement::PointsArray savedPoints = std::move(_pathPoints);
+    PathType const savedType = _type;
+    uint32 const savedPolyLength = _polyLength;
+    G3D::Vector3 const savedStart = _startPosition;
+    G3D::Vector3 const savedEnd = _endPosition;
+    G3D::Vector3 const savedActualEnd = _actualEndPosition;
+
+    BuildPolyPath(from, to);
+    bool const ok = !(_type & (PATHFIND_NOPATH | PATHFIND_INCOMPLETE)) && _pathPoints.size() >= 2;
+    if (ok)
+        out = _pathPoints;
+
+    _pathPoints = std::move(savedPoints);
+    _type = savedType;
+    _polyLength = savedPolyLength;
+    _startPosition = savedStart;
+    _endPosition = savedEnd;
+    _actualEndPosition = savedActualEnd;
+    return ok;
+}
+
+bool PathGenerator::TryNavmeshOverlay(G3D::Vector3 const& startPos, G3D::Vector3 const& endPos, uint32& polyType)
+{
+    uint32 const mapId = _source->GetMap()->GetId();
+    std::vector<NavmeshOverlayPatch const*> const candidates =
+        NavmeshOverlayMgr::instance()->PatchesForMap(mapId);
+    if (candidates.empty())
+        return false;
+
+    // Structure states live in the Wintergrasp battlefield script, not on the game objects.
+    ZoneScript* const zoneScript = sBattlefieldMgr->GetZoneScript(_source->GetZoneId());
+    auto const* const wg = dynamic_cast<BattlefieldWG const*>(zoneScript);
+    if (!wg)
+        return false;
+
+    std::vector<NavmeshOverlayPatch const*> active;
+    for (NavmeshOverlayPatch const* patch : candidates)
+    {
+        NavmeshOverlayState state;
+        if (NavmeshOverlayMgr::CategoryForState(wg->GetBuildingStateByEntry(patch->Entry), state) &&
+            state == patch->State)
+            active.push_back(patch);
+    }
+
+    if (active.empty())
+        return false;
+
+    bool bridges = false;
+    for (NavmeshOverlayPatch const* patch : active)
+    {
+        if (NavmeshOverlayMgr::Bridges(*patch, startPos, endPos))
+        {
+            bridges = true;
+            break;
+        }
+    }
+
+    if (!bridges)
+        return false;
+
+    Movement::PointsArray route;
+    auto const legFn = [this](G3D::Vector3 const& from, G3D::Vector3 const& to, Movement::PointsArray& leg)
+    {
+        return NavmeshLegPath(from, to, leg);
+    };
+    if (!NavmeshOverlayMgr::BuildRoute(startPos, endPos, active, legFn, route))
+        return false;
+
+    // A complete overlay bridge wins over an incomplete (truncated) base route regardless
+    // of length; with both complete the shortest wins, within the detour factor.
+    bool const baseComplete = !(polyType & (PATHFIND_INCOMPLETE | PATHFIND_NOPATH));
+    bool const accept = !baseComplete ||
+        PolylineLength(route) <= PolylineLength(_pathPoints) * DYNAMIC_CROSSING_DETOUR_FACTOR;
+    if (!accept)
+        return false;
+
+    _pathPoints = std::move(route);
+    _type = PATHFIND_NORMAL;
+    _actualEndPosition = endPos;
+    polyType = PATHFIND_NORMAL;
     return true;
 }
 

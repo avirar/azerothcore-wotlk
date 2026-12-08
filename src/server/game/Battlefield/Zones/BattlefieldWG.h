@@ -252,6 +252,11 @@ class BattlefieldWG : public Battlefield
 {
 public:
     ~BattlefieldWG() override;
+
+    // Current WintergraspGameObjectState of the structure with the given entry, or
+    // BATTLEFIELD_WG_OBJECTSTATE_NONE when unspawned; the movement overlay consults it
+    // to pick per-state navmesh patches.
+    [[nodiscard]] uint32 GetBuildingStateByEntry(uint32 entry) const;
     /**
      * \brief Called when the battle start
      * - Spawn relic and turret
@@ -1064,6 +1069,7 @@ struct BfWGGameObjectBuilding
         m_State = 0;
         m_damagedText = 0;
         m_destroyedText = 0;
+        Entry = 0;
     }
 
     // the team that controls this point
@@ -1083,6 +1089,9 @@ struct BfWGGameObjectBuilding
 
     // eWGGameObjectState
     uint32 m_State;
+
+    // gameobject_template entry of the linked structure (set in Init)
+    uint32 Entry;
 
     // Name id for warning text
     uint8 m_damagedText;
@@ -1186,13 +1195,14 @@ struct BfWGGameObjectBuilding
         m_WG->BrokenWallOrTower(TeamId(m_Team));
     }
 
-    void Init(GameObject* gobj, uint32 type, uint32 worldstate, uint8 damageText, uint8 destroyText)
+    void Init(GameObject* gobj, uint32 entry, uint32 type, uint32 worldstate, uint8 damageText, uint8 destroyText)
     {
         if (!gobj)
             return;
 
         // GameObject associated to object
         m_Build = gobj->GetGUID();
+        Entry = entry;
 
         // Type of building (WALL/TOWER/DOOR)
         m_Type = type;

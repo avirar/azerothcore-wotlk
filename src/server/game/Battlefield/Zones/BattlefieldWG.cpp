@@ -177,7 +177,7 @@ bool BattlefieldWG::SetupBattlefield()
     {
         GameObject* go = SpawnGameObject(WGGameObjectBuilding[i].entry, WGGameObjectBuilding[i].x, WGGameObjectBuilding[i].y, WGGameObjectBuilding[i].z, WGGameObjectBuilding[i].o);
         BfWGGameObjectBuilding* b = new BfWGGameObjectBuilding(this);
-        b->Init(go, WGGameObjectBuilding[i].type, WGGameObjectBuilding[i].WorldState, WGGameObjectBuilding[i].damageText, WGGameObjectBuilding[i].destroyText);
+        b->Init(go, WGGameObjectBuilding[i].entry, WGGameObjectBuilding[i].type, WGGameObjectBuilding[i].WorldState, WGGameObjectBuilding[i].damageText, WGGameObjectBuilding[i].destroyText);
         BuildingsInZone.insert(b);
     }
 
@@ -1334,4 +1334,15 @@ BfGraveyardWG::BfGraveyardWG(BattlefieldWG* battlefield) : BfGraveyard(battlefie
 {
     Bf = battlefield;
     GossipTextId = 0;
+}
+
+uint32 BattlefieldWG::GetBuildingStateByEntry(uint32 entry) const
+{
+    for (BfWGGameObjectBuilding* building : BuildingsInZone)
+    {
+        if (building->Entry == entry)
+            return building->m_State;
+    }
+
+    return BATTLEFIELD_WG_OBJECTSTATE_NONE;
 }
