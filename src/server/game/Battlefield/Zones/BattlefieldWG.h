@@ -257,6 +257,12 @@ public:
     // BATTLEFIELD_WG_OBJECTSTATE_NONE when unspawned; the movement overlay consults it
     // to pick per-state navmesh patches.
     [[nodiscard]] uint32 GetBuildingStateByEntry(uint32 entry) const;
+
+    // Test helper: force every wall/door structure to a damage stage (1 intact,
+    // 2 damaged, 0 destroyed) so the navmesh overlay can be exercised from the
+    // console without running a battle. Towers are left untouched.
+    void SetBuildingStatesForTesting(uint32 stage);
+
     /**
      * \brief Called when the battle start
      * - Spawn relic and turret
@@ -1193,6 +1199,59 @@ struct BfWGGameObjectBuilding
         }
 
         m_WG->BrokenWallOrTower(TeamId(m_Team));
+    }
+
+    // Test helper: force the damage stage (1 intact, 2 damaged, 0 destroyed) without
+    // the battle side effects (warnings, tower counts). Applies it to the linked GO
+    // and worldstate so the navmesh overlay picks the matching patch set.
+    void ForceStateForTesting(uint32 stage)
+    {
+        switch (m_Type)
+        {
+            case BATTLEFIELD_WG_OBJECTTYPE_TOWER:
+                m_Team = m_WG->GetAttackerTeam();
+                break;
+            case BATTLEFIELD_WG_OBJECTTYPE_WALL:
+            case BATTLEFIELD_WG_OBJECTTYPE_DOOR:
+            case BATTLEFIELD_WG_OBJECTTYPE_DOOR_LAST:
+                m_Team = m_WG->GetDefenderTeam();
+                break;
+            default:
+                m_Team = TEAM_NEUTRAL;
+                break;
+        }
+
+        uint32 const teamOffset = uint32(m_Team) * 3;
+        switch (stage)
+        {
+            case 0:
+                m_State = BATTLEFIELD_WG_OBJECTSTATE_ALLIANCE_DESTROY - teamOffset;
+                break;
+            case 2:
+                m_State = BATTLEFIELD_WG_OBJECTSTATE_ALLIANCE_DAMAGE - teamOffset;
+                break;
+            default:
+                m_State = BATTLEFIELD_WG_OBJECTSTATE_ALLIANCE_INTACT - teamOffset;
+                break;
+        }
+
+        if (GameObject* go = m_WG->GetGameObject(m_Build))
+        {
+            switch (stage)
+            {
+                case 0:
+                    go->SetDestructibleState(GO_DESTRUCTIBLE_DESTROYED);
+                    break;
+                case 2:
+                    go->SetDestructibleState(GO_DESTRUCTIBLE_DAMAGED);
+                    break;
+                default:
+                    go->SetDestructibleState(GO_DESTRUCTIBLE_REBUILDING, nullptr, true);
+                    break;
+            }
+        }
+
+        m_WG->SendUpdateWorldState(m_WorldState, m_State);
     }
 
     void Init(GameObject* gobj, uint32 entry, uint32 type, uint32 worldstate, uint8 damageText, uint8 destroyText)

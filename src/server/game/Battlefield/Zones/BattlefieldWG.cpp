@@ -1346,3 +1346,24 @@ uint32 BattlefieldWG::GetBuildingStateByEntry(uint32 entry) const
 
     return BATTLEFIELD_WG_OBJECTSTATE_NONE;
 }
+
+void BattlefieldWG::SetBuildingStatesForTesting(uint32 stage)
+{
+    uint32 changed = 0;
+    for (BfWGGameObjectBuilding* building : BuildingsInZone)
+    {
+        switch (building->m_Type)
+        {
+            case BATTLEFIELD_WG_OBJECTTYPE_WALL:
+            case BATTLEFIELD_WG_OBJECTTYPE_DOOR:
+            case BATTLEFIELD_WG_OBJECTTYPE_DOOR_LAST:
+                building->ForceStateForTesting(stage);
+                ++changed;
+                break;
+            default:
+                break;
+        }
+    }
+
+    LOG_INFO("pathfinder.overlay", "Wintergrasp buildings forced to stage {} ({} wall/door structures)", stage, changed);
+}

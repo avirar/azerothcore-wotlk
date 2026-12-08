@@ -16,6 +16,7 @@
  */
 
 #include "BattlefieldMgr.h"
+#include "BattlefieldWG.h"
 #include "Chat.h"
 #include "CommandScript.h"
 #include "GameTime.h"
@@ -40,7 +41,8 @@ public:
             { "switch", HandleBattlefieldSwitch, rbac::RBAC_PERM_COMMAND_BF_SWITCH, Console::Yes },
             { "timer",  HandleBattlefieldTimer,  rbac::RBAC_PERM_COMMAND_BF_TIMER,  Console::Yes },
             { "enable", HandleBattlefieldEnable, rbac::RBAC_PERM_COMMAND_BF_ENABLE, Console::Yes },
-            { "queue",  HandleBattlefieldQueue,  rbac::RBAC_PERM_COMMAND_BF_QUEUE,  Console::Yes }
+            { "queue",  HandleBattlefieldQueue,  rbac::RBAC_PERM_COMMAND_BF_QUEUE,  Console::Yes },
+            { "wgstate", HandleBattlefieldWgState, rbac::RBAC_PERM_COMMAND_BF_START, Console::Yes }
         };
         static ChatCommandTable commandTable =
         {
@@ -234,6 +236,36 @@ public:
                 handler->PSendSysMessage(LANG_BF_QUEUE_PLAYER_WAR, nameOf(guid));
         }
 
+        return true;
+    }
+
+    // Test helper: force the Wintergrasp wall/door structures to a damage stage from
+    // the console, so the navmesh overlay can be exercised without running a battle.
+    static bool HandleBattlefieldWgState(ChatHandler* handler, std::string stateStr)
+    {
+        Battlefield* bf = sBattlefieldMgr->GetBattlefieldByBattleId(BATTLEFIELD_BATTLEID_WG);
+        BattlefieldWG* wg = dynamic_cast<BattlefieldWG*>(bf);
+        if (!wg)
+        {
+            handler->SendErrorMessage(LANG_BF_NOT_FOUND, BATTLEFIELD_BATTLEID_WG);
+            return false;
+        }
+
+        uint32 stage;
+        if (stateStr == "destroyed" || stateStr == "destroy")
+            stage = 0;
+        else if (stateStr == "damaged" || stateStr == "damage")
+            stage = 2;
+        else if (stateStr == "intact" || stateStr == "rebuild")
+            stage = 1;
+        else
+        {
+            handler->SendErrorMessage("Usage: .bf wgstate <intact|damaged|destroyed>");
+            return false;
+        }
+
+        wg->SetBuildingStatesForTesting(stage);
+        handler->PSendSysMessage("Wintergrasp wall/door structures set to {}.", stateStr);
         return true;
     }
 };

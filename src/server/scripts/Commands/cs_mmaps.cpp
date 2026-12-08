@@ -52,6 +52,7 @@ public:
             { "loadedtiles", HandleMmapLoadedTilesCommand, rbac::RBAC_PERM_COMMAND_MMAP_LOADEDTILES, Console::No },
             { "loc",         HandleMmapLocCommand,         rbac::RBAC_PERM_COMMAND_MMAP_LOC,         Console::No },
             { "path",        HandleMmapPathCommand,        rbac::RBAC_PERM_COMMAND_MMAP_PATH,        Console::No },
+            { "pathxy",      HandleMmapPathXyzCommand,     rbac::RBAC_PERM_COMMAND_MMAP_PATH,        Console::No },
             { "stats",       HandleMmapStatsCommand,       rbac::RBAC_PERM_COMMAND_MMAP_STATS,       Console::No },
             { "testarea",    HandleMmapTestArea,           rbac::RBAC_PERM_COMMAND_MMAP_TESTAREA,    Console::No }
         };
@@ -61,6 +62,33 @@ public:
             { "mmap", mmapCommandTable }
         };
         return commandTable;
+    }
+
+    // Dump the current route to mmap_path_dump.txt for offline inspection/rendering.
+    static void DumpPath(ChatHandler* handler, Map* map, PathGenerator& path)
+    {
+        Movement::PointsArray const& pointPath = path.GetPath();
+        G3D::Vector3 const& start = path.GetStartPosition();
+        G3D::Vector3 const& end = path.GetEndPosition();
+        G3D::Vector3 const& actualEnd = path.GetActualEndPosition();
+
+        std::filesystem::path const dumpPath = std::filesystem::absolute("mmap_path_dump.txt");
+        std::ofstream dump(dumpPath, std::ios::trunc);
+        if (!dump.is_open())
+        {
+            handler->PSendSysMessage("Could not write the path dump to {}", dumpPath.string());
+            return;
+        }
+
+        dump << std::fixed << std::setprecision(3);
+        dump << "map " << map->GetId() << "\n"
+             << "start " << start.x << " " << start.y << " " << start.z << "\n"
+             << "end " << end.x << " " << end.y << " " << end.z << "\n"
+             << "actual_end " << actualEnd.x << " " << actualEnd.y << " " << actualEnd.z << "\n"
+             << "point_count " << pointPath.size() << "\n";
+        for (auto const& p : pointPath)
+            dump << p.x << " " << p.y << " " << p.z << "\n";
+        handler->PSendSysMessage("Dumped {} path points to {}", pointPath.size(), dumpPath.string());
     }
 
     static bool HandleMmapPathCommand(ChatHandler* handler, Optional<std::string> param)
@@ -124,30 +152,42 @@ public:
 
         // The in-world waypoints are transient (9 s) and hard to trace, so also dump the raw
         // route to a file for offline inspection and rendering.
-        std::filesystem::path const dumpPath = std::filesystem::absolute("mmap_path_dump.txt");
-        std::ofstream dump(dumpPath, std::ios::trunc);
-        if (dump.is_open())
-        {
-            dump << std::fixed << std::setprecision(3);
-            dump << "map " << map->GetId() << "\n"
-                 << "start " << start.x << " " << start.y << " " << start.z << "\n"
-                 << "end " << end.x << " " << end.y << " " << end.z << "\n"
-                 << "actual_end " << actualEnd.x << " " << actualEnd.y << " " << actualEnd.z << "\n"
-                 << "point_count " << pointPath.size() << "\n";
-            for (auto const& p : pointPath)
-                dump << p.x << " " << p.y << " " << p.z << "\n";
-            handler->PSendSysMessage("Dumped {} path points to {}", pointPath.size(), dumpPath.string());
-        }
-        else
-        {
-            handler->PSendSysMessage("Could not write the path dump to {}", dumpPath.string());
-        }
+        DumpPath(handler, map, path);
 
         if (!player->IsGameMaster())
             handler->PSendSysMessage("Enable GM mode to see the path points.");
 
         for (auto i : pointPath)
             player->SummonCreature(VISUAL_WAYPOINT, i.x, i.y, i.z, 0, TEMPSUMMON_TIMED_DESPAWN, 9000);
+
+        return true;
+    }
+
+    // Explicit-coordinate path test: .mmap pathxy <x1> <y1> <z1> <x2> <y2> <z2>
+    // Uses the GM's map and unit profile, so it can exercise the navmesh overlay
+    // without selecting a target or moving the player.
+    static bool HandleMmapPathXyzCommand(ChatHandler* handler,
+        float x1, float y1, float z1, float x2, float y2, float z2)
+    {
+        Player* player = handler->GetSession()->GetPlayer();
+        Map* map = player->GetMap();
+        if (!map->GetMapCollisionData().GetMMapData().GetNavMesh())
+        {
+            handler->PSendSysMessage("NavMesh not loaded for current map.");
+            return true;
+        }
+
+        PathGenerator path(player);
+        bool const result = path.CalculatePath(x1, y1, z1, x2, y2, z2, false);
+        Movement::PointsArray const& pointPath = path.GetPath();
+
+        handler->PSendSysMessage("pathxy ({}, {}, {}) -> ({}, {}, {}): result {} points {} type {}",
+            x1, y1, z1, x2, y2, z2, result, pointPath.size(), path.GetPathType());
+
+        DumpPath(handler, map, path);
+
+        for (auto const& p : pointPath)
+            player->SummonCreature(VISUAL_WAYPOINT, p.x, p.y, p.z, 0, TEMPSUMMON_TIMED_DESPAWN, 9000);
 
         return true;
     }
