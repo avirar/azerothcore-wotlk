@@ -80,8 +80,8 @@ namespace
             float y = 0.0f;
             float z = 0.0f;
             char sep = 0;
-            if (!(stream >> x) || (stream >> sep) || sep != ',' ||
-                !(stream >> y) || (stream >> sep) || sep != ',' ||
+            if (!(stream >> x) || !(stream >> sep) || sep != ',' ||
+                !(stream >> y) || !(stream >> sep) || sep != ',' ||
                 !(stream >> z))
                 return false;
 
@@ -115,7 +115,7 @@ void NavmeshOverlayMgr::Load()
     {
         Field* row = result->Fetch();
         NavmeshOverlayPatch patch;
-        patch.Map = row[0].Get<uint32>();
+        patch.Map = row[0].Get<uint16>();
         patch.Entry = row[1].Get<uint32>();
         std::string const state = row[2].Get<std::string>();
         patch.State = state == "destroyed" ? NavmeshOverlayState::Destroyed : NavmeshOverlayState::Damaged;
