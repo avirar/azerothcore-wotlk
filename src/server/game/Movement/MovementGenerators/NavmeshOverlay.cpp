@@ -48,27 +48,6 @@ namespace
         }
     }
 
-    // Signed distance along the wall line where segment p1->p2 crosses it; false when
-    // the segment never crosses the line (same side, or exactly on it). The line is
-    // infinite, so callers pair this with the HalfLen span check.
-    bool CrossAlongWall(NavmeshOverlayPatch const& patch, G3D::Vector3 const& p1, G3D::Vector3 const& p2,
-        float& outDistance)
-    {
-        // Wall line direction: perpendicular to the crossing direction.
-        float const nx = -patch.CrossDir.y;
-        float const ny = patch.CrossDir.x;
-        float const d1 = (p1.x - patch.Wall.x) * nx + (p1.y - patch.Wall.y) * ny;
-        float const d2 = (p2.x - patch.Wall.x) * nx + (p2.y - patch.Wall.y) * ny;
-        float const s1 = (p1.x - patch.Wall.x) * patch.CrossDir.x + (p1.y - patch.Wall.y) * patch.CrossDir.y;
-        float const s2 = (p2.x - patch.Wall.x) * patch.CrossDir.x + (p2.y - patch.Wall.y) * patch.CrossDir.y;
-        if ((s1 > 0.0f) == (s2 > 0.0f))
-            return false;
-
-        float const f = s1 / (s1 - s2);
-        outDistance = d1 + (d2 - d1) * f;
-        return true;
-    }
-
     size_t ClosestIdx(std::vector<G3D::Vector3> const& pts, G3D::Vector3 const& p)
     {
         size_t best = 0;
@@ -174,8 +153,12 @@ int NavmeshOverlayMgr::Side(NavmeshOverlayPatch const& patch, G3D::Vector3 const
 bool NavmeshOverlayMgr::Bridges(NavmeshOverlayPatch const& patch, G3D::Vector3 const& p1,
     G3D::Vector3 const& p2)
 {
-    float t = 0.0f;
-    return CrossAlongWall(patch, p1, p2, t) && std::fabs(t) <= patch.HalfLen;
+    // Sides, not the straight-line crossing point: a legal route through a breach
+    // curves (enter at the gap, walk inside, exit at the next gap), so the query's
+    // straight line usually misses the breached span even when the breach is
+    // exactly what the route needs. Illegitimate splices are rejected downstream:
+    // a crossing no complete navmesh leg can reach never produces a route.
+    return Side(patch, p1) != Side(patch, p2);
 }
 
 bool NavmeshOverlayMgr::Oriented(NavmeshOverlayPatch const& patch, G3D::Vector3 const& p1,

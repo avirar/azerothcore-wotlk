@@ -43,7 +43,7 @@ struct NavmeshOverlayPatch
     NavmeshOverlayState State;
     G3D::Vector3 Wall;
     G3D::Vector3 CrossDir;   // unit vector in the XY plane; Z is unused
-    float HalfLen;
+    float HalfLen;           // nominal wall half-span; informational (bridging uses sides)
     G3D::Vector3 AnchorA;
     G3D::Vector3 AnchorB;
     std::vector<G3D::Vector3> Points;   // validated walkable polyline, anchor_a -> anchor_b
@@ -63,11 +63,11 @@ class NavmeshOverlayMgr
         [[nodiscard]] std::vector<NavmeshOverlayPatch const*> PatchesForMap(uint32 mapId) const;
 
         // Pure geometry, unit-testable. Side returns +1 / -1 for which side of the
-        // wall line the point lies on. Bridges is true only when segment p1->p2
-        // crosses the wall line within the wall's own extent (HalfLen), not merely
-        // its infinite line - otherwise far-away parallel walls would drag the
-        // route across the whole fortress. Oriented flips the patch polyline so
-        // `near` is on p1's side and `far` on p2's.
+        // wall line the point lies on. Bridges is true when the segment endpoints
+        // lie on opposite sides of the wall line: a legal route through a breach
+        // curves, so the query's straight line usually misses the breached span
+        // even when the breach is what the route needs. Oriented flips the patch
+        // polyline so `near` is on p1's side and `far` on p2's.
         [[nodiscard]] static int Side(NavmeshOverlayPatch const& patch, G3D::Vector3 const& p);
         [[nodiscard]] static bool Bridges(NavmeshOverlayPatch const& patch, G3D::Vector3 const& p1,
             G3D::Vector3 const& p2);

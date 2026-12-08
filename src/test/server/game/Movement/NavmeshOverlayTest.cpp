@@ -59,16 +59,17 @@ TEST(NavmeshOverlayTest, SideSignFollowsCrossDir)
     EXPECT_EQ(NavmeshOverlayMgr::Side(patch, G3D::Vector3(5.0f, -3.0f, 0.0f)), -1);
 }
 
-TEST(NavmeshOverlayTest, BridgesRespectsWallSpan)
+TEST(NavmeshOverlayTest, BridgesFollowsEndpointSides)
 {
     NavmeshOverlayPatch patch = MakePatch();
-    // Crosses the wall line inside the span.
+    // Opposite sides of the wall line.
     EXPECT_TRUE(NavmeshOverlayMgr::Bridges(patch, G3D::Vector3(4.0f, -10.0f, 0.0f),
         G3D::Vector3(4.0f, 10.0f, 0.0f)));
-    // Crosses the infinite line but far outside the wall's own extent.
-    EXPECT_FALSE(NavmeshOverlayMgr::Bridges(patch, G3D::Vector3(60.0f, -10.0f, 0.0f),
+    // Far along the line but still opposite sides: bridges, because the legal
+    // route curves to the gap instead of following the straight line.
+    EXPECT_TRUE(NavmeshOverlayMgr::Bridges(patch, G3D::Vector3(60.0f, -10.0f, 0.0f),
         G3D::Vector3(60.0f, 10.0f, 0.0f)));
-    // Same side: never crosses.
+    // Same side: never bridges.
     EXPECT_FALSE(NavmeshOverlayMgr::Bridges(patch, G3D::Vector3(4.0f, -10.0f, 0.0f),
         G3D::Vector3(4.0f, -4.0f, 0.0f)));
 }
