@@ -244,11 +244,14 @@ bool NavmeshOverlayMgr::BuildRoute(G3D::Vector3 const& start, G3D::Vector3 const
             std::swap(i0, i1);
         Movement::PointsArray seg(pts.begin() + i0, pts.begin() + i1 + 1);
 
+        // Consume the patch before probing its approach: a breach whose approach no
+        // complete leg can reach must yield to the next-nearest breach, not abandon
+        // the whole overlay (legFn already rejects INCOMPLETE/NOPATH legs).
+        used.insert(best);
         Movement::PointsArray leg;
         if (!legFn(cur, seg.front(), leg))
-            break;
+            continue;
 
-        used.insert(best);
         Append(route, leg, jointEps);
         Append(route, seg, jointEps);
         cur = seg.back();

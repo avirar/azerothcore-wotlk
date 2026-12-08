@@ -80,7 +80,9 @@ class NavmeshOverlayMgr
 
         // Splices every active patch that bridges the query, in proximity order.
         // The patch polyline is clipped to the query span so endpoints inside the
-        // anchors do not backtrack. False when no patch bridged (the caller keeps
+        // anchors do not backtrack. A breach whose approach leg fails is consumed
+        // and the next-nearest breach is tried, so one unreachable crossing does
+        // not abandon the overlay. False when no patch bridged (the caller keeps
         // the plain navmesh route).
         static bool BuildRoute(G3D::Vector3 const& start, G3D::Vector3 const& end,
             std::vector<NavmeshOverlayPatch const*> const& patches, LegFn const& legFn,
