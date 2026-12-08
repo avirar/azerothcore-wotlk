@@ -1309,15 +1309,15 @@ void PathGenerator::CreateFilter()
     }
     else // assume Player
     {
-        // Bots navigate with a stricter filter: include ground + water but exclude lava/slime and
-        // NAV_GROUND_STEEP (the 50-60deg slopes the extractor tags via modAlmostUnwalkableTriangles), so
-        // they keep off steep mountainsides and follow gentle ground/roads. Real players are unchanged and
-        // may still path across steep terrain.
+        // Bots exclude only damaging terrain (lava/slime); they walk the same ground as creatures and
+        // real players, including the 50-60deg slopes the extractor tags as NAV_GROUND_STEEP. Those are
+        // walkable surfaces (the extractor only clears >60deg), so excluding them just made bots detour
+        // around legitimate ground.
         Player const* player = _source->ToPlayer();
         if (player && player->GetSession() && player->GetSession()->IsHeadless())
         {
-            includeFlags |= (NAV_GROUND | NAV_WATER);
-            excludeFlags |= (NAV_MAGMA | NAV_SLIME | NAV_GROUND_STEEP);
+            includeFlags |= (NAV_GROUND | NAV_GROUND_STEEP | NAV_WATER);
+            excludeFlags |= (NAV_MAGMA | NAV_SLIME);
             isHeadless = true;
         }
         else
