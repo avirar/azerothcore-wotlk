@@ -78,12 +78,15 @@ class NavmeshOverlayMgr
         using LegFn = std::function<bool(G3D::Vector3 const& from, G3D::Vector3 const& to,
             Movement::PointsArray& out)>;
 
-        // Splices every active patch that bridges the query, in proximity order.
-        // The patch polyline is clipped to the query span so endpoints inside the
-        // anchors do not backtrack. A breach whose approach leg fails is consumed
-        // and the next-nearest breach is tried, so one unreachable crossing does
-        // not abandon the overlay. False when no patch bridged (the caller keeps
-        // the plain navmesh route).
+        // Splices active patches that bridge the query. Two greedy orders are
+        // tried (nearest anchor, shortest estimated path) and the shorter complete
+        // route wins, so a side breach cannot force a detour. An unreachable
+        // approach tries the next candidate without consuming it (it may become
+        // reachable once another breach moves the current point). After each
+        // splice the plain navmesh route from the current point to the end is also
+        // considered, so splicing stops once that is the better finish; loops the
+        // greedy chain leaves are cut. False when no complete route was built (the
+        // caller keeps the plain navmesh route).
         static bool BuildRoute(G3D::Vector3 const& start, G3D::Vector3 const& end,
             std::vector<NavmeshOverlayPatch const*> const& patches, LegFn const& legFn,
             Movement::PointsArray& route, float jointEps = 0.75f);
