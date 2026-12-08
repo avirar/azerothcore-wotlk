@@ -222,9 +222,16 @@ namespace
 
                 Movement::PointsArray leg;
                 if (!legFn(cur, seg.front(), leg))
+                {
+                    LOG_DEBUG("pathfinder.overlay", "  [{}] skip {} (unreachable from ({:.1f},{:.1f}))",
+                        costBased ? "cost" : "near", cand.Patch->Entry, cur.x, cur.y);
                     continue;  // unreachable from here; try next, do not consume
+                }
 
                 used.insert(cand.Patch);
+                LOG_DEBUG("pathfinder.overlay", "  [{}] splice {} near ({:.1f},{:.1f}) route {:.1f}",
+                    costBased ? "cost" : "near", cand.Patch->Entry,
+                    seg.front().x, seg.front().y, RouteLen(route));
                 Append(route, leg, jointEps);
                 Append(route, seg, jointEps);
                 cur = seg.back();
@@ -315,6 +322,8 @@ void NavmeshOverlayMgr::Load()
 
     for (size_t i = 0; i < _patches.size(); ++i)
         _byMap[_patches[i].Map].push_back(&_patches[i]);
+
+    LOG_INFO("pathfinder.overlay", "Loaded {} navmesh overlay patches across {} maps", _patches.size(), _byMap.size());
 }
 
 std::vector<NavmeshOverlayPatch const*> NavmeshOverlayMgr::PatchesForMap(uint32 mapId) const
@@ -388,6 +397,9 @@ bool NavmeshOverlayMgr::BuildRoute(G3D::Vector3 const& start, G3D::Vector3 const
     Movement::PointsArray costRoute;
     bool const haveNearest = BuildRouteWith(start, end, patches, legFn, nearestRoute, jointEps, false);
     bool const haveCost = BuildRouteWith(start, end, patches, legFn, costRoute, jointEps, true);
+    LOG_DEBUG("pathfinder.overlay", "  nearest have {} len {:.1f}; cost have {} len {:.1f}",
+        haveNearest, haveNearest ? RouteLen(nearestRoute) : 0.0f,
+        haveCost, haveCost ? RouteLen(costRoute) : 0.0f);
 
     if (!haveNearest && !haveCost)
     {

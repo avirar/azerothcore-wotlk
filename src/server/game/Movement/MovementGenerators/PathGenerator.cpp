@@ -365,6 +365,14 @@ bool PathGenerator::TryNavmeshOverlay(G3D::Vector3 const& startPos, G3D::Vector3
     if (active.empty())
         return false;
 
+    LOG_INFO("pathfinder.overlay", "{} (entry {}) query map {} start ({:.1f},{:.1f},{:.1f}) end ({:.1f},{:.1f},{:.1f}): {} candidates, {} active",
+        _source->GetName(), _source->GetEntry(), mapId,
+        startPos.x, startPos.y, startPos.z, endPos.x, endPos.y, endPos.z,
+        candidates.size(), active.size());
+    for (NavmeshOverlayPatch const* patch : active)
+        LOG_DEBUG("pathfinder.overlay", "  active {} state {} bridges {}",
+            patch->Entry, uint32(patch->State), NavmeshOverlayMgr::Bridges(*patch, startPos, endPos));
+
     bool bridges = false;
     for (NavmeshOverlayPatch const* patch : active)
     {
@@ -384,13 +392,18 @@ bool PathGenerator::TryNavmeshOverlay(G3D::Vector3 const& startPos, G3D::Vector3
         return NavmeshLegPath(from, to, leg);
     };
     if (!NavmeshOverlayMgr::BuildRoute(startPos, endPos, active, legFn, route))
+    {
+        LOG_DEBUG("pathfinder.overlay", "  BuildRoute failed");
         return false;
+    }
 
     // A complete overlay bridge wins over an incomplete (truncated) base route regardless
     // of length; with both complete the shortest wins, within the detour factor.
     bool const baseComplete = !(polyType & (PATHFIND_INCOMPLETE | PATHFIND_NOPATH));
     bool const accept = !baseComplete ||
         PolylineLength(route) <= PolylineLength(_pathPoints) * DYNAMIC_CROSSING_DETOUR_FACTOR;
+    LOG_INFO("pathfinder.overlay", "  overlay len {:.1f} base len {:.1f} baseComplete {} accept {}",
+        PolylineLength(route), PolylineLength(_pathPoints), baseComplete, accept);
     if (!accept)
         return false;
 
