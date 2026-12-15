@@ -790,6 +790,14 @@ bool PetAI::CanAttack(Unit* target, SpellInfo const* spellInfo)
 
 void PetAI::ReceiveEmote(Player* player, uint32 emote)
 {
+    if (me->IsAlive() && me->GetCreatureTemplate()->family == CREATURE_FAMILY_SUCCUBUS &&
+        (emote == TEXT_EMOTE_KISS || emote == TEXT_EMOTE_FLIRT))
+    {
+        constexpr uint32 spellCosmeticLove = 52148; // Cosmetic - Love
+        player->CastSpell(player, spellCosmeticLove, true);
+        me->CastSpell(me, spellCosmeticLove, true);
+    }
+
     if (me->GetOwnerGUID() && me->GetOwnerGUID() == player->GetGUID())
         switch (emote)
         {
