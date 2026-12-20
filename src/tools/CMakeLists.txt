@@ -24,7 +24,7 @@ if (TOOLS_BUILD MATCHES "-only")
   set(BUILD_TOOLS_USE_WHITELIST ON)
 
   if (TOOLS_BUILD STREQUAL "maps-only")
-    list(APPEND BUILD_TOOLS_WHITELIST map_extractor mmaps_generator nav3d_generator vmap4_assembler
+    list(APPEND BUILD_TOOLS_WHITELIST map_extractor mmaps_generator nav3d_generator nav3d_travel_baker vmap4_assembler
          vmap4_extractor)
   endif()
 

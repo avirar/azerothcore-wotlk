@@ -33,7 +33,8 @@ namespace
     constexpr float GRID = 533.3333f;
     constexpr float kWaterStep = 2.0f;
     constexpr float kAirStep = 10.0f;
-    constexpr uint32 kMaxExpansions = 200000;
+    constexpr uint32 kMaxExpansionsAir = 200000;
+    constexpr uint32 kMaxExpansionsWater = 20000;
     // Weighted A* (runtime tile search uses a 2x bias): the dense unweighted
     // search expanded most of the open volume for blocked pairs.
     constexpr float kHeuristicWeight = 4.0f;
@@ -410,7 +411,8 @@ namespace
         uint32 expansions = 0;
         bool found = false;
 
-        while (!open.empty() && expansions++ < kMaxExpansions)
+        uint32 const expansionLimit = air ? kMaxExpansionsAir : kMaxExpansionsWater;
+        while (!open.empty() && expansions++ < expansionLimit)
         {
             QueueEntry const entry = open.top();
             open.pop();
