@@ -33,7 +33,10 @@ namespace
     constexpr float GRID = 533.3333f;
     constexpr float kWaterStep = 2.0f;
     constexpr float kAirStep = 10.0f;
-    constexpr uint32 kMaxExpansions = 1000000;
+    constexpr uint32 kMaxExpansions = 200000;
+    // Weighted A* (runtime tile search uses a 2x bias): the dense unweighted
+    // search expanded most of the open volume for blocked pairs.
+    constexpr float kHeuristicWeight = 4.0f;
     constexpr uint32 kMaxPoints = 8192;
     constexpr float kGridOffset = 0.37f;
     constexpr uint8 kSwimType = 7;
@@ -400,7 +403,7 @@ namespace
         std::unordered_map<Cell, State, CellHash> states;
         std::priority_queue<QueueEntry, std::vector<QueueEntry>, std::greater<QueueEntry>> open;
         State& startState = states[startCell];
-        startState.f = heuristic(startCell);
+        startState.f = heuristic(startCell) * kHeuristicWeight;
         startState.open = true;
         open.push({startState.f, startCell});
 
@@ -460,7 +463,7 @@ namespace
                         if (nextState.closed || (nextState.open && tentative >= nextState.g))
                             continue;
                         nextState.g = tentative;
-                        nextState.f = tentative + heuristic(next);
+                        nextState.f = tentative + heuristic(next) * kHeuristicWeight;
                         nextState.open = true;
                         nextState.closed = false;
                         nextState.parent = currentCell;
