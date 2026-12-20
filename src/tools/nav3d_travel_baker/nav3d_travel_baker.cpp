@@ -183,7 +183,12 @@ namespace
 
             auto tile = std::make_unique<Nav3DTile>();
             if (!tile->Load(TilePath(_options, map, tx, ty, air)))
+            {
+                // Cache missing tiles too: water snap scans probe the same
+                // absent tiles many times across every node of a map.
+                _tiles.emplace(key, nullptr);
                 return nullptr;
+            }
             Nav3DTile const* raw = tile.get();
             _tiles.emplace(key, std::move(tile));
             return raw;
@@ -239,9 +244,14 @@ namespace
                 {
                     if (radius != 0 && std::max(std::abs(dx), std::abs(dy)) != radius)
                         continue;
+                    float const cx = base.x + dx * cell;
+                    float const cy = base.y + dy * cell;
+                    // Missing tile: skip all Z probes for this column.
+                    if (!cache.Get(map, cx, cy, air))
+                        continue;
                     for (float dz = zStart; dz <= zEnd; dz += air ? 2.0f : 1.5f)
                     {
-                        Point const candidate{base.x + dx * cell, base.y + dy * cell, base.z + dz};
+                        Point const candidate{cx, cy, base.z + dz};
                         if (IsNavigable(cache, map, candidate.x, candidate.y, candidate.z, air))
                         {
                             point = candidate;
@@ -717,30 +727,44 @@ int main(int argc, char** argv)
             if (air && map != 530 && map != 571)
                 continue;
 
-            // For swim, precompute which nodes have navigable water nearby.
-            // Pairs with neither endpoint in water are surface crossings we do
-            // not bake.
-            std::vector<char> waterNode;
-            std::vector<Point> waterSnap;
-            if (!air)
+            // Precompute which nodes snap to navigable volume. For swim,
+            // pairs with neither endpoint in water are surface crossings we
+            // do not bake. For air, snapping once per node avoids repeating
+            // the tile scan for every pair. Parallel: one cache per thread.
+            std::vector<char> waterNode(mapNodes.size(), 0);
+            std::vector<Point> waterSnap(mapNodes.size());
             {
-                TileCache waterCache(options);
-                waterNode.assign(mapNodes.size(), 0);
-                waterSnap.resize(mapNodes.size());
-                uint32 waterCount = 0;
-                for (size_t i = 0; i < mapNodes.size(); ++i)
+                float const snapCell = air ? std::max(step, 2.0f) : std::max(1.0f, step * 0.5f);
+                std::atomic<size_t> nextNode{0};
+                std::vector<std::thread> snapWorkers;
+                uint32 const snapThreads = std::max<uint32>(1, std::min<uint32>(
+                    options.threads, uint32(mapNodes.size())));
+                for (uint32 t = 0; t < snapThreads; ++t)
                 {
-                    Node const& node = mapNodes[i];
-                    Point probe{node.x, node.y, node.z};
-                    if (SnapToNavigable(waterCache, map, probe, false, 2.0f))
+                    snapWorkers.emplace_back([&]()
                     {
-                        waterNode[i] = 1;
-                        waterSnap[i] = probe;
-                        ++waterCount;
-                    }
+                        TileCache snapCache(options);
+                        for (;;)
+                        {
+                            size_t const i = nextNode.fetch_add(1);
+                            if (i >= mapNodes.size())
+                                break;
+                            Node const& node = mapNodes[i];
+                            Point probe{node.x, node.y, node.z};
+                            if (SnapToNavigable(snapCache, map, probe, air, snapCell))
+                            {
+                                waterNode[i] = 1;
+                                waterSnap[i] = probe;
+                            }
+                        }
+                    });
                 }
-                std::cout << "water map " << map << ": " << waterCount << "/" << mapNodes.size()
-                          << " nodes near water\n";
+                for (auto& worker : snapWorkers)
+                    worker.join();
+                uint32 const waterCount = uint32(std::count(waterNode.begin(), waterNode.end(), char(1)));
+                if (!air)
+                    std::cout << "water map " << map << ": " << waterCount << "/" << mapNodes.size()
+                              << " nodes near water\n";
                 std::cout.flush();
             }
 
@@ -770,7 +794,7 @@ int main(int argc, char** argv)
                                 limitReached = true;
                                 break;
                             }
-                            if (!air && (!waterNode[a] || !waterNode[b]))
+                            if (!waterNode[a] || !waterNode[b])
                                 continue;
                             Node const& start = mapNodes[a];
                             Node const& goal = mapNodes[b];
@@ -780,8 +804,8 @@ int main(int argc, char** argv)
                                 continue;
 
                             std::vector<Point> points;
-                            Point const* startSnap = (!air && waterNode[a]) ? &waterSnap[a] : nullptr;
-                            Point const* goalSnap = (!air && waterNode[b]) ? &waterSnap[b] : nullptr;
+                            Point const* startSnap = &waterSnap[a];
+                            Point const* goalSnap = &waterSnap[b];
                             if (FindPath(cache, start, goal, air, step, points, startSnap, goalSnap))
                             {
                                 Result r;
