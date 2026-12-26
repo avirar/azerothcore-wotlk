@@ -6,6 +6,27 @@
 #include "DetourCommon.h"
 #include "Geometry.h"
 
+#include <algorithm>
+
+void dtQueryFilterExt::AddBlockedPoly(dtPolyRef ref)
+{
+    if (!IsBlockedPoly(ref))
+        _blockedPolys.push_back(ref);
+}
+
+bool dtQueryFilterExt::IsBlockedPoly(dtPolyRef ref) const
+{
+    return std::find(_blockedPolys.begin(), _blockedPolys.end(), ref) != _blockedPolys.end();
+}
+
+bool dtQueryFilterExt::passFilter(dtPolyRef ref, dtMeshTile const* tile, dtPoly const* poly) const
+{
+    if (!dtQueryFilter::passFilter(ref, tile, poly))
+        return false;
+
+    return !IsBlockedPoly(ref);
+}
+
 float dtQueryFilterExt::getCost(float const* pa, float const* pb,
                 const dtPolyRef /*prevRef*/, dtMeshTile const* /*prevTile*/, dtPoly const* /*prevPoly*/,
                 const dtPolyRef /*curRef*/, dtMeshTile const* /*curTile*/, dtPoly const* curPoly,

@@ -1493,10 +1493,10 @@ CheckGameObjectLoS = 1
 #                     the gap with a straight-line path validated against dynamic collision -
 #                     the state/phase-gated game object models that already gate line of sight
 #                     and floor checks: continuous ground, walkable steps and no liquid contact.
-#                     Mode 2 also rejects routes whose body ray is blocked by static or dynamic
-#                     collision (closed doors, blocker game objects); its dynamic part needs
-#                     CheckGameObjectLoS. Sampling raycasts run only when navmesh routing has
-#                     already failed, never on the normal path.
+#                     Mode 2 also rejects routes whose obstacle ray (at step-up height) is blocked
+#                     by static or dynamic collision (closed doors, blocker game objects); its
+#                     dynamic part needs CheckGameObjectLoS. Sampling raycasts run only when
+#                     navmesh routing has already failed, never on the normal path.
 #        Range:       0-2
 #        Default:     0 - (Disabled, creatures never cross runtime-deployed geometry)
 #                     1 - (Enabled, ground/step/liquid validation)
@@ -1509,8 +1509,8 @@ Pathfinder.DynamicCrossing = 0
 #    Pathfinder.DynamicCrossingMaxDistance
 #        Description: Maximum straight-line span (yards) a validated dynamic crossing may have.
 #                     Only consulted when Pathfinder.DynamicCrossing is enabled. Samples are
-#                     taken every 0.5 yard, so 128 yards is the practical ceiling.
-#        Range:       >0-128
+#                     taken every 0.5 yard, so validation cost grows linearly with the span.
+#        Range:       >0-4096
 #        Default:     60
 #        Note:        Values outside the range are rejected and fall back to the default of 60.
 #
@@ -1521,12 +1521,15 @@ Pathfinder.DynamicCrossingMaxDistance = 60
 #        Description: When a navmesh route succeeds but passes through collision that only
 #                     dynamic game objects provide (intact gates, walls, towers - the baked
 #                     navmesh never saw them), validate the routed path against the dynamic
-#                     game object collision models per segment. Mode 1 truncates the path at
-#                     the obstacle (creatures walk up to it and wait); mode 2 rejects the
-#                     whole route. Applies to ground poly routes only; a path truncated by an
-#                     obstacle skips the dynamic crossing fallback. Dynamic-tree rays only -
-#                     static collision is already respected by the navmesh. Increases CPU on
-#                     maps with many active game object models.
+#                     game object collision models per segment. The pathfinder first retries
+#                     the navmesh query with each blocking polygon excluded, so a complete
+#                     alternate route around the obstacle is taken when one exists. If no
+#                     alternate route exists, mode 1 truncates the path at the obstacle
+#                     (creatures walk up to it and wait); mode 2 rejects the whole route.
+#                     Applies to ground poly routes only; a path truncated by an obstacle skips
+#                     the dynamic crossing fallback. Dynamic-tree rays only - static collision
+#                     is already respected by the navmesh. Increases CPU on maps with many
+#                     active game object models.
 #        Range:       0-2
 #        Default:     0 - (Disabled, creatures walk through intact gates/walls)
 #                     1 - (Enabled, truncate path at the obstacle - recommended)

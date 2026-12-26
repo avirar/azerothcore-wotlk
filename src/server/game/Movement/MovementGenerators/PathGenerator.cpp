@@ -33,6 +33,9 @@
 #include "World.h"
 #include "WorldSession.h"
 
+#include <algorithm>
+#include <cstring>
+
 // Blades Edge Arena Ropes normalization
 namespace
 {
@@ -176,6 +179,10 @@ namespace
     constexpr uint32 OBSTACLE_BLOCKING_TYPE_DOOR = 0;
     constexpr uint32 OBSTACLE_BLOCKING_TYPE_DESTRUCTIBLE = 33;
     constexpr uint32 OBSTACLE_LOG_THROTTLE_MS = 5000;
+    // Avoidance retries exclude one navmesh polygon at a time around the blocking model
+    // before falling back to truncate/reject. Bounded so a large or unreachable blocker
+    // cannot turn one path query into unbounded A* retries.
+    constexpr uint32 MAX_OBSTACLE_AVOIDANCE_POLYS = 12;
 }
 
  ////////////////// PathGenerator //////////////////
@@ -238,6 +245,7 @@ bool PathGenerator::CalculatePath(float x, float y, float z, float destX, float 
     }
 
     UpdateFilter();
+    _filter.ClearBlockedPolys();
 
     BuildPolyPath(start, dest);
 
@@ -1205,9 +1213,11 @@ bool PathGenerator::TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector
 }
 
 // Check a routed path against dynamic game object collision (Pathfinder.DynamicObstacles):
-// intact gates, walls and towers the baked navmesh never saw. On the first blocking segment
-// either truncate the path there (mode 1: walk up to the obstacle and wait) or reject the
-// whole route (mode 2, or when the very first segment is blocked).
+// intact gates, walls and towers the baked navmesh never saw. Before falling back, retry the
+// navmesh query with each blocking polygon excluded so a real alternate corridor around the
+// dynamic GO wins when one exists. If no complete alternative exists, either truncate the
+// original path at the obstacle (mode 1: walk up to it and wait) or reject the whole route
+// (mode 2, or when the very first segment is blocked).
 //
 // Only structural templates block (see OBSTACLE_BLOCKING_TYPE_* above): doors block while
 // closed - an opened gate drops to phase 0 and the intersection ray skips it - and
@@ -1222,46 +1232,186 @@ bool PathGenerator::HandleDynamicObstacles(uint32 mode)
     if (!map || _source->GetTransport() || _pathPoints.size() < 2)
         return false;
 
+    _filter.ClearBlockedPolys();
+
     float const halfBody = _source->GetCollisionHeight() * 0.5f;
     uint32 const phasemask = _source->GetPhaseMask();
 
-    size_t firstBlocked = _pathPoints.size();
-    uint32 blockedEntry = 0;
-    char const* blockedName = nullptr;
-    for (size_t i = 0; i + 1 < _pathPoints.size(); ++i)
+    struct ObstacleHit
     {
-        G3D::Vector3 const& from = _pathPoints[i];
-        G3D::Vector3 const& to = _pathPoints[i + 1];
-        GameObjectModel const* hitModel = nullptr;
-        if (!map->GetDynamicMapTree().getFirstModelHit(from.x, from.y, from.z + halfBody,
-                to.x, to.y, to.z + halfBody, phasemask, VMAP::ModelIgnoreFlags::Nothing, hitModel))
-            continue;
+        bool Found = false;
+        size_t Segment = 0;
+        uint32 Entry = 0;
+        char const* Name = nullptr;
+        G3D::Vector3 Point{};
+    };
 
-        uint32 const entry = hitModel->GetOwnerEntry();
-        GameObjectTemplate const* tmpl = entry ? sObjectMgr->GetGameObjectTemplate(entry) : nullptr;
-        if (tmpl && tmpl->type != OBSTACLE_BLOCKING_TYPE_DOOR && tmpl->type != OBSTACLE_BLOCKING_TYPE_DESTRUCTIBLE)
+    auto findObstacle = [&]() -> ObstacleHit
+    {
+        ObstacleHit hit;
+        if (_pathPoints.size() < 2)
+            return hit;
+
+        for (size_t i = 0; i + 1 < _pathPoints.size(); ++i)
         {
-            // Non-structural GO (banners, chests, auras, ...): not an obstacle, keep scanning.
-            uint32 const now = getMSTime();
-            if (getMSTimeDiff(_obstacleFilteredLogTime, now) >= OBSTACLE_LOG_THROTTLE_MS)
+            G3D::Vector3 const& from = _pathPoints[i];
+            G3D::Vector3 const& to = _pathPoints[i + 1];
+            GameObjectModel const* hitModel = nullptr;
+            if (!map->GetDynamicMapTree().getFirstModelHit(from.x, from.y, from.z + halfBody,
+                    to.x, to.y, to.z + halfBody, phasemask, VMAP::ModelIgnoreFlags::Nothing, hitModel))
+                continue;
+
+            uint32 const entry = hitModel->GetOwnerEntry();
+            GameObjectTemplate const* tmpl = entry ? sObjectMgr->GetGameObjectTemplate(entry) : nullptr;
+            if (tmpl && tmpl->type != OBSTACLE_BLOCKING_TYPE_DOOR && tmpl->type != OBSTACLE_BLOCKING_TYPE_DESTRUCTIBLE)
             {
-                _obstacleFilteredLogTime = now;
-                LOG_DEBUG("movement", "PathGenerator: ignoring decorative GO {} type {} at segment {} for {}",
-                    entry, tmpl->type, i, _source->GetGUID().ToString());
+                // Non-structural GO (banners, chests, auras, ...): not an obstacle, keep scanning.
+                uint32 const now = getMSTime();
+                if (getMSTimeDiff(_obstacleFilteredLogTime, now) >= OBSTACLE_LOG_THROTTLE_MS)
+                {
+                    _obstacleFilteredLogTime = now;
+                    LOG_DEBUG("movement", "PathGenerator: ignoring decorative GO {} type {} at segment {} for {}",
+                        entry, tmpl->type, i, _source->GetGUID().ToString());
+                }
+
+                continue;
             }
 
-            continue;
+            G3D::Vector3 const raisedFrom(from.x, from.y, from.z + halfBody);
+            G3D::Vector3 const raisedTo(to.x, to.y, to.z + halfBody);
+            float const segLen = (raisedTo - raisedFrom).length();
+            G3D::Vector3 hitPoint = from;
+            if (map->GetDynamicMapTree().GetObjectHitPos(phasemask, raisedFrom, raisedTo, hitPoint, 0.0f))
+            {
+                float const dx = hitPoint.x - from.x;
+                float const dy = hitPoint.y - from.y;
+                float const horizLenSq = (to.x - from.x) * (to.x - from.x) + (to.y - from.y) * (to.y - from.y);
+                float t = horizLenSq > 1e-6f ? (dx * (to.x - from.x) + dy * (to.y - from.y)) / horizLenSq : 0.0f;
+                t = std::clamp(t, 0.0f, 1.0f);
+                hitPoint = from + (to - from) * t;
+            }
+            else if (segLen > 1e-6f)
+            {
+                hitPoint = (from + to) * 0.5f;
+            }
+
+            hit.Found = true;
+            hit.Segment = i;
+            hit.Entry = entry;
+            hit.Name = tmpl ? tmpl->name.c_str() : nullptr;
+            hit.Point = hitPoint;
+            return hit;
         }
 
-        firstBlocked = i;
-        blockedEntry = entry;
-        blockedName = tmpl ? tmpl->name.c_str() : nullptr;
-        break;
-    }
+        return hit;
+    };
 
-    if (firstBlocked == _pathPoints.size())
+    ObstacleHit const initialHit = findObstacle();
+    if (!initialHit.Found)
         return false;
 
+    // Save the original route/state so a failed avoidance falls back to the exact old
+    // truncate/reject behavior.
+    Movement::PointsArray originalPath = _pathPoints;
+    PathType const originalType = _type;
+    G3D::Vector3 const originalActualEnd = _actualEndPosition;
+    uint32 const originalPreMunge = _pathTypeBeforeForceDest;
+    uint32 const originalPolyLength = _polyLength;
+    dtPolyRef originalPolyRefs[MAX_PATH_LENGTH];
+    std::memcpy(originalPolyRefs, _pathPolyRefs, sizeof(_pathPolyRefs));
+
+    G3D::Vector3 const startPos = _startPosition;
+    G3D::Vector3 const endPos = _endPosition;
+
+    auto isComplete = [&]() -> bool
+    {
+        uint32 const rawType = _pathTypeBeforeForceDest ? _pathTypeBeforeForceDest : _type;
+        return _pathPoints.size() >= 2 &&
+            (rawType & PATHFIND_NORMAL) &&
+            !(rawType & (PATHFIND_INCOMPLETE | PATHFIND_NOPATH | PATHFIND_SHORTCUT | PATHFIND_NOT_USING_PATH));
+    };
+
+    auto findPolyAtPoint = [&](G3D::Vector3 const& point) -> dtPolyRef
+    {
+        float location[VERTEX_SIZE] = { point.y, point.z, point.x };
+        float extents[VERTEX_SIZE] = { 3.0f, 5.0f, 3.0f };
+        float closest[VERTEX_SIZE];
+        dtQueryFilterExt locateFilter = _filter;
+        locateFilter.ClearBlockedPolys();
+        dtPolyRef polyRef = INVALID_POLYREF;
+        if (dtStatusSucceed(_navMeshQuery->findNearestPoly(location, extents, &locateFilter, &polyRef, closest)) &&
+            polyRef != INVALID_POLYREF)
+            return polyRef;
+
+        extents[1] = 50.0f;
+        if (dtStatusSucceed(_navMeshQuery->findNearestPoly(location, extents, &locateFilter, &polyRef, closest)) &&
+            polyRef != INVALID_POLYREF)
+            return polyRef;
+
+        return INVALID_POLYREF;
+    };
+
+    bool avoided = false;
+    uint32 blockedPolys = 0;
+    ObstacleHit hit = initialHit;
+    while (hit.Found && blockedPolys < MAX_OBSTACLE_AVOIDANCE_POLYS)
+    {
+        dtPolyRef const blockingPoly = findPolyAtPoint(hit.Point);
+        if (blockingPoly == INVALID_POLYREF || _filter.IsBlockedPoly(blockingPoly))
+            break;
+
+        _filter.AddBlockedPoly(blockingPoly);
+        ++blockedPolys;
+
+        // Re-query from the original start/end with the blocking polygon excluded; an
+        // alternative navmesh corridor around the dynamic GO wins only if it is complete
+        // and no longer crosses a structural dynamic obstacle.
+        Clear();
+        _type = PATHFIND_BLANK;
+        _pathTypeBeforeForceDest = 0;
+        SetStartPosition(startPos);
+        SetEndPosition(endPos);
+        BuildPolyPath(startPos, endPos);
+
+        if (!isComplete())
+            break;
+
+        hit = findObstacle();
+        if (!hit.Found)
+        {
+            avoided = true;
+            break;
+        }
+    }
+
+    _filter.ClearBlockedPolys();
+
+    if (avoided)
+    {
+        uint32 const now = getMSTime();
+        if (getMSTimeDiff(_obstacleLogTime, now) >= OBSTACLE_LOG_THROTTLE_MS)
+        {
+            _obstacleLogTime = now;
+            LOG_DEBUG("movement", "PathGenerator: dynamic obstacle avoided for {} map {} by excluding {} navmesh polygon(s) around GO {}",
+                _source->GetGUID().ToString(), map->GetId(), blockedPolys, initialHit.Entry);
+        }
+
+        // Skip the dynamic-crossing fallbacks below: they validate a straight line through
+        // the obstacle we just routed around.
+        return true;
+    }
+
+    // No alternate route: restore the original path and apply the configured fallback.
+    _pathPoints = std::move(originalPath);
+    _type = originalType;
+    _actualEndPosition = originalActualEnd;
+    _pathTypeBeforeForceDest = originalPreMunge;
+    _polyLength = originalPolyLength;
+    std::memcpy(_pathPolyRefs, originalPolyRefs, sizeof(_pathPolyRefs));
+
+    size_t const firstBlocked = initialHit.Segment;
+    uint32 const blockedEntry = initialHit.Entry;
+    char const* const blockedName = initialHit.Name;
     bool const truncate = mode < 2 && firstBlocked > 0;
 
     // Throttled: a blocked unit re-paths every tick; unthrottled this floods the log
