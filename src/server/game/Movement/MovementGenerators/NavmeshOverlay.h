@@ -52,6 +52,10 @@ struct NavmeshOverlayPatch
 // Query-time overlay on the baked navmesh: a small patch list of crossing routes
 // over breached spans, spliced into a route at query time. The baked navmesh is
 // never cloned or mutated, so memory stays flat and consumers stay agnostic.
+// Prior-art credit: runtime dynamic-object navmesh rebuilding is implemented in
+// TrinityCore master's DynamicMMapTileBuilder (Shauren, 6a767c3bd6; Macsimka,
+// 5f0491c8d3; GPLv2). This query-time overlay is an independent AzerothCore
+// design; no TrinityCore code is used.
 class NavmeshOverlayMgr
 {
     public:

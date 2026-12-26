@@ -831,6 +831,11 @@ namespace MMAP
         // fortress walls/towers/gates) that the static vmap world never contained. Every
         // entry for this map is appended to this tile's mesh data; Recast clips to the tile
         // bounds while rasterizing, so each built tile receives the structures it covers.
+        // Prior-art credit: baking destructible/path-only WMO geometry into mmaps and the
+        // runtime tile-rebuild counterpart come from TrinityCore master (GPLv2):
+        // MOD_PATH_ONLY / LoadPathOnlyModels and DynamicMMapTileBuilder (Shauren,
+        // 6a767c3bd6; Macsimka, 5f0491c8d3). This injection implementation is original
+        // AzerothCore code.
         if (injectObjects)
         {
             for (auto const& inj : m_objectInjections)
