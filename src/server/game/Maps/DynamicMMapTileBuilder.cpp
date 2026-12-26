@@ -40,6 +40,8 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <filesystem>
+#include <list>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -60,6 +62,56 @@ namespace
         uint32 DisplayId = 0;
     };
 
+    uint64_t CombineHash(uint64_t seed, uint64_t value)
+    {
+        return seed ^ (value + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2));
+    }
+
+    uint64_t HashBytes(uint64_t hash, void const* data, size_t size)
+    {
+        unsigned char const* bytes = static_cast<unsigned char const*>(data);
+        for (size_t i = 0; i < size; ++i)
+        {
+            hash ^= bytes[i];
+            hash *= 1099511628211ULL;
+        }
+        return hash;
+    }
+
+    struct TileCacheKey
+    {
+        uint32 MapId = 0;
+        uint32 GridX = 0;
+        uint32 GridY = 0;
+        uint64 ModelSignature = 0;
+        uint64 SourceHash = 0;
+
+        bool operator==(TileCacheKey const& other) const
+        {
+            return MapId == other.MapId && GridX == other.GridX && GridY == other.GridY &&
+                ModelSignature == other.ModelSignature && SourceHash == other.SourceHash;
+        }
+    };
+
+    uint64_t TileCacheKeyHashValue(TileCacheKey const& key)
+    {
+        uint64 hash = 1469598103934665603ULL;
+        hash = HashBytes(hash, &key.MapId, sizeof(key.MapId));
+        hash = HashBytes(hash, &key.GridX, sizeof(key.GridX));
+        hash = HashBytes(hash, &key.GridY, sizeof(key.GridY));
+        hash = HashBytes(hash, &key.ModelSignature, sizeof(key.ModelSignature));
+        hash = HashBytes(hash, &key.SourceHash, sizeof(key.SourceHash));
+        return hash;
+    }
+
+    struct TileCacheKeyHash
+    {
+        size_t operator()(TileCacheKey const& key) const noexcept
+        {
+            return size_t(TileCacheKeyHashValue(key));
+        }
+    };
+
     struct WorkItem
     {
         uint32 MapId = 0;
@@ -69,6 +121,7 @@ namespace
         uint32 GenTileY = 0;
         uint32 Revision = 0;
         uint64_t Signature = 0;
+        TileCacheKey CacheKey;
         std::string DataPath;
         MmapTileRecastConfig RecastConfig{};
         dtNavMeshParams NavParams{};
@@ -88,11 +141,6 @@ namespace
         std::atomic<bool> Cancelled{false};
         JobResult Result;
     };
-
-    uint64_t CombineHash(uint64_t seed, uint64_t value)
-    {
-        return seed ^ (value + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2));
-    }
 
     uint64_t SnapshotSignature(std::vector<ObjectSnapshot> const& objects)
     {
@@ -132,16 +180,315 @@ namespace
         return a.Scale < b.Scale;
     }
 
+    size_t MeshDataBytes(MMAP::MeshData const& data)
+    {
+        return size_t(data.solidVerts.size()) * sizeof(float) +
+            size_t(data.solidTris.size()) * sizeof(int) +
+            size_t(data.liquidVerts.size()) * sizeof(float) +
+            size_t(data.liquidTris.size()) * sizeof(int) +
+            size_t(data.liquidType.size()) * sizeof(uint8);
+    }
+
+    class StaticMeshCache
+    {
+    public:
+        static StaticMeshCache& Instance()
+        {
+            static StaticMeshCache cache;
+            return cache;
+        }
+
+        bool GetAndCopy(uint32 mapId, uint32 genTileX, uint32 genTileY, MMAP::MeshData& out)
+        {
+            uint64 const key = PackKey(mapId, genTileX, genTileY);
+            std::shared_ptr<MMAP::MeshData const> data;
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                auto itr = _entries.find(key);
+                if (itr == _entries.end())
+                    return false;
+
+                _lru.splice(_lru.begin(), _lru, itr->second.LruIt);
+                data = itr->second.Data;
+            }
+
+            out = *data;
+            return true;
+        }
+
+        void Store(uint32 mapId, uint32 genTileX, uint32 genTileY, MMAP::MeshData const& data)
+        {
+            auto copy = std::make_shared<MMAP::MeshData>();
+            *copy = data;
+            size_t const bytes = MeshDataBytes(*copy);
+            if (!bytes || bytes > MAX_BYTES)
+                return;
+
+            uint64 const key = PackKey(mapId, genTileX, genTileY);
+            std::lock_guard<std::mutex> lock(_mutex);
+            if (_entries.count(key))
+                return;
+
+            _lru.push_front(key);
+            _entries.emplace(key, Entry{ copy, bytes, _lru.begin() });
+            _bytes += bytes;
+
+            while (_bytes > MAX_BYTES && !_lru.empty())
+            {
+                uint64 const evictKey = _lru.back();
+                auto itr = _entries.find(evictKey);
+                if (itr != _entries.end())
+                {
+                    _bytes -= itr->second.Bytes;
+                    _entries.erase(itr);
+                }
+
+                _lru.pop_back();
+            }
+        }
+
+    private:
+        struct Entry
+        {
+            std::shared_ptr<MMAP::MeshData const> Data;
+            size_t Bytes = 0;
+            std::list<uint64>::iterator LruIt;
+        };
+
+        static constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
+
+        static uint64 PackKey(uint32 mapId, uint32 genTileX, uint32 genTileY)
+        {
+            return (uint64(mapId) << 32) | (uint64(genTileX) << 16) | genTileY;
+        }
+
+        std::mutex _mutex;
+        std::list<uint64> _lru;
+        std::unordered_map<uint64, Entry> _entries;
+        size_t _bytes = 0;
+    };
+
+    class DynamicTileCache
+    {
+    public:
+        static DynamicTileCache& Instance()
+        {
+            static DynamicTileCache cache;
+            return cache;
+        }
+
+        bool Lookup(TileCacheKey const& key, std::string const& dataPath, std::vector<unsigned char>& out)
+        {
+            {
+                std::shared_ptr<std::vector<unsigned char> const> data;
+                {
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    auto itr = _entries.find(key);
+                    if (itr != _entries.end())
+                    {
+                        _lru.splice(_lru.begin(), _lru, itr->second.LruIt);
+                        data = itr->second.Data;
+                    }
+                }
+
+                if (data)
+                {
+                    out.assign(data->begin(), data->end());
+                    return true;
+                }
+            }
+
+            if (!DiskCacheEnabled())
+                return false;
+
+            std::filesystem::path const path = DiskCachePath(key, dataPath);
+            FILE* file = fopen(path.string().c_str(), "rb");
+            if (!file)
+                return false;
+
+            if (fseek(file, 0, SEEK_END) != 0)
+            {
+                fclose(file);
+                return false;
+            }
+
+            long const size = ftell(file);
+            if (size < long(sizeof(dtMeshHeader)) || size > 64 * 1024 * 1024)
+            {
+                fclose(file);
+                return false;
+            }
+
+            rewind(file);
+            std::vector<unsigned char> data(static_cast<size_t>(size), 0);
+            bool const readOk = fread(data.data(), 1, data.size(), file) == data.size();
+            fclose(file);
+            if (!readOk)
+                return false;
+
+            dtMeshHeader const* header = reinterpret_cast<dtMeshHeader const*>(data.data());
+            if (header->magic != DT_NAVMESH_MAGIC || header->version != DT_NAVMESH_VERSION)
+            {
+                LOG_DEBUG("maps", "DynamicMMapTileBuilder: ignoring invalid disk cache tile {}", path.string());
+                return false;
+            }
+
+            StoreMemory(key, data);
+            out = std::move(data);
+            LOG_DEBUG("maps", "DynamicMMapTileBuilder: disk cache hit map {} tile ({},{})",
+                key.MapId, key.GridX, key.GridY);
+            return true;
+        }
+
+        void Store(TileCacheKey const& key, std::vector<unsigned char> const& data, std::string const& dataPath)
+        {
+            if (data.size() < sizeof(dtMeshHeader))
+                return;
+
+            dtMeshHeader const* header = reinterpret_cast<dtMeshHeader const*>(data.data());
+            if (header->magic != DT_NAVMESH_MAGIC || header->version != DT_NAVMESH_VERSION)
+                return;
+
+            StoreMemory(key, data);
+            if (DiskCacheEnabled())
+                StoreDisk(key, dataPath, data);
+        }
+
+    private:
+        struct Entry
+        {
+            std::shared_ptr<std::vector<unsigned char> const> Data;
+            size_t Bytes = 0;
+            std::list<TileCacheKey>::iterator LruIt;
+        };
+
+        static constexpr size_t MAX_MEMORY_BYTES = 256 * 1024 * 1024;
+
+        static bool DiskCacheEnabled()
+        {
+            return sWorld && sWorld->getBoolConfig(CONFIG_PATHFINDER_DYNAMIC_NAVMESH_DISK_CACHE);
+        }
+
+        static std::filesystem::path DiskCachePath(TileCacheKey const& key, std::string const& dataPath)
+        {
+            std::filesystem::path base = dataPath.empty() ? std::filesystem::path(".") : std::filesystem::path(dataPath);
+            return base / "mmaps" / "dynamic_cache" / Acore::StringFormat("{:03}", key.MapId) /
+                Acore::StringFormat("{:02}{:02}_{:016x}.mmtile", key.GridX, key.GridY, TileCacheKeyHashValue(key));
+        }
+
+        void StoreMemory(TileCacheKey const& key, std::vector<unsigned char> const& data)
+        {
+            size_t const bytes = data.size();
+            if (!bytes || bytes > MAX_MEMORY_BYTES)
+                return;
+
+            std::shared_ptr<std::vector<unsigned char> const> copy =
+                std::make_shared<std::vector<unsigned char>>(data);
+
+            std::lock_guard<std::mutex> lock(_mutex);
+            if (_entries.count(key))
+                return;
+
+            _lru.push_front(key);
+            _entries.emplace(key, Entry{ copy, bytes, _lru.begin() });
+            _bytes += bytes;
+
+            while (_bytes > MAX_MEMORY_BYTES && !_lru.empty())
+            {
+                TileCacheKey const evictKey = _lru.back();
+                auto itr = _entries.find(evictKey);
+                if (itr != _entries.end())
+                {
+                    _bytes -= itr->second.Bytes;
+                    _entries.erase(itr);
+                }
+
+                _lru.pop_back();
+            }
+        }
+
+        static void StoreDisk(TileCacheKey const& key, std::string const& dataPath, std::vector<unsigned char> const& data)
+        {
+            static std::atomic<uint64> tempCounter{0};
+            std::filesystem::path const path = DiskCachePath(key, dataPath);
+            std::error_code ec;
+            std::filesystem::create_directories(path.parent_path(), ec);
+            if (ec)
+            {
+                LOG_DEBUG("maps", "DynamicMMapTileBuilder: could not create disk cache dir {}: {}",
+                    path.parent_path().string(), ec.message());
+                return;
+            }
+
+            std::string const tempPath = path.string() + ".tmp." + std::to_string(tempCounter.fetch_add(1));
+            FILE* file = fopen(tempPath.c_str(), "wb");
+            if (!file)
+                return;
+
+            bool const ok = fwrite(data.data(), 1, data.size(), file) == data.size();
+            fclose(file);
+            if (!ok)
+            {
+                remove(tempPath.c_str());
+                return;
+            }
+
+            if (rename(tempPath.c_str(), path.string().c_str()) != 0)
+            {
+                remove(path.string().c_str());
+                if (rename(tempPath.c_str(), path.string().c_str()) != 0)
+                    remove(tempPath.c_str());
+            }
+        }
+
+        std::mutex _mutex;
+        std::list<TileCacheKey> _lru;
+        std::unordered_map<TileCacheKey, Entry, TileCacheKeyHash> _entries;
+        size_t _bytes = 0;
+    };
+
+    bool ReadSourceTileHeaderAndHash(std::string const& path, MmapTileHeader& header, uint64& hash)
+    {
+        FILE* file = fopen(path.c_str(), "rb");
+        if (!file)
+            return false;
+
+        unsigned char buffer[8192];
+        bool haveHeader = false;
+        hash = 1469598103934665603ULL;
+        while (true)
+        {
+            size_t const count = fread(buffer, 1, sizeof(buffer), file);
+            if (!count)
+                break;
+
+            if (!haveHeader && count >= sizeof(MmapTileHeader))
+            {
+                std::memcpy(&header, buffer, sizeof(MmapTileHeader));
+                haveHeader = true;
+            }
+
+            hash = HashBytes(hash, buffer, count);
+        }
+
+        fclose(file);
+        return haveHeader && header.mmapMagic == MMAP_MAGIC && header.mmapVersion == MMAP_VERSION;
+    }
+
     JobResult BuildJob(WorkItem const& item)
     {
         JobResult result;
         auto const start = std::chrono::steady_clock::now();
 
-        MMAP::TerrainBuilder terrain(item.DataPath, false, {});
         MMAP::MeshData meshData;
-
-        terrain.loadMap(item.MapId, item.GenTileX, item.GenTileY, meshData);
-        terrain.loadVMap(item.MapId, item.GenTileY, item.GenTileX, meshData, false);
+        bool staticCacheHit = StaticMeshCache::Instance().GetAndCopy(item.MapId, item.GenTileX, item.GenTileY, meshData);
+        if (!staticCacheHit)
+        {
+            MMAP::TerrainBuilder terrain(item.DataPath, false, {});
+            terrain.loadMap(item.MapId, item.GenTileX, item.GenTileY, meshData);
+            terrain.loadVMap(item.MapId, item.GenTileY, item.GenTileX, meshData, false);
+            StaticMeshCache::Instance().Store(item.MapId, item.GenTileX, item.GenTileY, meshData);
+        }
 
         for (ObjectSnapshot const& object : item.Objects)
         {
@@ -191,9 +538,9 @@ namespace
 
         auto const elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - start).count();
-        LOG_DEBUG("maps", "DynamicMMapTileBuilder: built map {} tile ({},{}) in {} ms ({} model(s), {} solid tris)",
+        LOG_DEBUG("maps", "DynamicMMapTileBuilder: built map {} tile ({},{}) in {} ms ({} model(s), {} solid tris, static cache {})",
             item.MapId, item.GridX, item.GridY, elapsedMs, item.Objects.size(),
-            meshData.solidTris.size() / 3);
+            meshData.solidTris.size() / 3, staticCacheHit ? "hit" : "miss");
         return result;
     }
 
@@ -290,8 +637,11 @@ struct MMAP::DynamicMMapTileBuilder::Impl
         if (!navMesh)
             return false;
 
-        dtMeshHeader const* newHeader = reinterpret_cast<dtMeshHeader const*>(result.Data.data());
-        dtTileRef oldRef = navMesh->getTileRefAt(newHeader->x, newHeader->y, 0);
+        dtMeshHeader const* rebuiltTileHeader = reinterpret_cast<dtMeshHeader const*>(result.Data.data());
+        if (rebuiltTileHeader->magic != DT_NAVMESH_MAGIC || rebuiltTileHeader->version != DT_NAVMESH_VERSION)
+            return false;
+
+        dtTileRef oldRef = navMesh->getTileRefAt(rebuiltTileHeader->x, rebuiltTileHeader->y, 0);
         if (!oldRef)
         {
             LOG_DEBUG("maps", "DynamicMMapTileBuilder: map {} tile ({},{}) not loaded, discard",
@@ -376,10 +726,16 @@ void MMAP::DynamicMMapTileBuilder::Update(uint32 diff)
         if (job->Item.Revision == currentRevision)
         {
             if (!job->Result.Success)
+            {
                 LOG_DEBUG("maps", "DynamicMMapTileBuilder: build failed map {} tile ({},{})",
                     job->Item.MapId, job->Item.GridX, job->Item.GridY);
-            else if (impl.ApplyTile(job->Item, job->Result))
-                impl.LastSignature[key] = job->Item.Signature;
+            }
+            else
+            {
+                DynamicTileCache::Instance().Store(job->Item.CacheKey, job->Result.Data, job->Item.DataPath);
+                if (impl.ApplyTile(job->Item, job->Result))
+                    impl.LastSignature[key] = job->Item.Signature;
+            }
         }
         else
         {
@@ -418,8 +774,7 @@ void MMAP::DynamicMMapTileBuilder::Update(uint32 diff)
 
         std::string const mmapFile = Acore::StringFormat("{}/mmaps/{:03}{:02}{:02}.mmtile",
             dataPath, impl.MapPtr->GetId(), gx, gy);
-        FILE* file = fopen(mmapFile.c_str(), "rb");
-        if (!file)
+        if (!std::filesystem::exists(mmapFile))
         {
             LOG_DEBUG("maps", "DynamicMMapTileBuilder: missing source tile {}, skipped", mmapFile);
             impl.PendingTiles.erase(key);
@@ -427,10 +782,8 @@ void MMAP::DynamicMMapTileBuilder::Update(uint32 diff)
         }
 
         MmapTileHeader header;
-        bool const headerOk = fread(&header, sizeof(MmapTileHeader), 1, file) == 1 &&
-            header.mmapMagic == MMAP_MAGIC && header.mmapVersion == MMAP_VERSION;
-        fclose(file);
-        if (!headerOk)
+        uint64 sourceHash = 0;
+        if (!ReadSourceTileHeaderAndHash(mmapFile, header, sourceHash))
         {
             LOG_ERROR("maps", "DynamicMMapTileBuilder: bad source tile header in {}", mmapFile);
             impl.PendingTiles.erase(key);
@@ -470,19 +823,37 @@ void MMAP::DynamicMMapTileBuilder::Update(uint32 diff)
             continue;
         }
 
-        auto job = std::make_shared<Job>();
-        job->Item.MapId = impl.MapPtr->GetId();
-        job->Item.GridX = gx;
-        job->Item.GridY = gy;
-        job->Item.GenTileX = gy;
-        job->Item.GenTileY = gx;
-        job->Item.Revision = impl.TileRevision[key];
-        job->Item.Signature = signature;
-        job->Item.DataPath = dataPath;
-        job->Item.RecastConfig = header.recastConfig;
-        job->Item.NavParams = *navMesh->getParams();
-        job->Item.Objects = std::move(objects);
+        WorkItem item;
+        item.MapId = impl.MapPtr->GetId();
+        item.GridX = gx;
+        item.GridY = gy;
+        item.GenTileX = gy;
+        item.GenTileY = gx;
+        item.Revision = impl.TileRevision[key];
+        item.Signature = signature;
+        item.CacheKey = TileCacheKey{ item.MapId, gx, gy, signature, sourceHash };
+        item.DataPath = dataPath;
+        item.RecastConfig = header.recastConfig;
+        item.NavParams = *navMesh->getParams();
+        item.Objects = std::move(objects);
 
+        std::vector<unsigned char> cachedData;
+        if (DynamicTileCache::Instance().Lookup(item.CacheKey, dataPath, cachedData))
+        {
+            JobResult cachedResult;
+            cachedResult.Success = true;
+            cachedResult.Data = std::move(cachedData);
+            LOG_DEBUG("maps", "DynamicMMapTileBuilder: memory/disk cache hit map {} tile ({},{})",
+                item.MapId, gx, gy);
+            if (impl.ApplyTile(item, cachedResult))
+                impl.LastSignature[key] = signature;
+
+            impl.PendingTiles.erase(key);
+            continue;
+        }
+
+        auto job = std::make_shared<Job>();
+        job->Item = std::move(item);
         impl.InFlight[key] = job;
         impl.PendingTiles.erase(key);
         LOG_DEBUG("maps", "DynamicMMapTileBuilder: rebuilding map {} tile ({},{}) with {} model(s)",

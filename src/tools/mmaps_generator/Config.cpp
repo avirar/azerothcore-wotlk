@@ -16,10 +16,92 @@
  */
 
 #include "Config.h"
-#include <filesystem>
-#include <fkYAML/node.hpp>
+
 #include "PathCommon.h"
 #include "TerrainBuilder.h"
+
+#include <filesystem>
+#include <fkYAML/node.hpp>
+#include <iostream>
+
+namespace
+{
+    void ParseObjectInjections(fkyaml::node const& injectionsNode, std::vector<MMAP::ObjectInjection>& out)
+    {
+        if (!injectionsNode.is_sequence())
+            return;
+
+        for (auto const& mapEntry : injectionsNode)
+        {
+            if (!mapEntry.contains("mapId") || !mapEntry.contains("models") || !mapEntry["models"].is_sequence())
+                continue;
+
+            uint32 mapId = mapEntry["mapId"].get_value<uint32>();
+            for (auto const& modelEntry : mapEntry["models"])
+            {
+                MMAP::ObjectInjection inj;
+                inj.mapId = mapId;
+                if (modelEntry.contains("name"))
+                    inj.name = modelEntry["name"].get_value<std::string>();
+                if (modelEntry.contains("x"))
+                    inj.x = modelEntry["x"].get_value<float>();
+                if (modelEntry.contains("y"))
+                    inj.y = modelEntry["y"].get_value<float>();
+                if (modelEntry.contains("z"))
+                    inj.z = modelEntry["z"].get_value<float>();
+                if (modelEntry.contains("o"))
+                    inj.o = modelEntry["o"].get_value<float>();
+                if (modelEntry.contains("scale"))
+                    inj.scale = modelEntry["scale"].get_value<float>();
+
+                while (!inj.name.empty() && inj.name.back() == '\0')
+                    inj.name.pop_back();
+
+                if (!inj.name.empty())
+                    out.push_back(std::move(inj));
+            }
+        }
+    }
+
+    bool LoadObjectInjectionsFile(std::filesystem::path const& path, std::vector<MMAP::ObjectInjection>& out)
+    {
+        FILE* file = std::fopen(path.string().c_str(), "r");
+        if (!file)
+        {
+            std::cerr << "Failed to open defaultObjectInjectionsFile: " << path << "\n";
+            return false;
+        }
+
+        try
+        {
+            fkyaml::node root = fkyaml::node::deserialize(file);
+            fclose(file);
+            file = nullptr;
+
+            fkyaml::node const* injectionsNode = nullptr;
+            if (root.contains("objectInjections"))
+                injectionsNode = &root["objectInjections"];
+            else if (root.contains("mmapsConfig") && root["mmapsConfig"].contains("objectInjections"))
+                injectionsNode = &root["mmapsConfig"]["objectInjections"];
+
+            if (!injectionsNode || !injectionsNode->is_sequence())
+            {
+                std::cerr << "Invalid defaultObjectInjectionsFile (missing objectInjections): " << path << "\n";
+                return false;
+            }
+
+            ParseObjectInjections(*injectionsNode, out);
+            return true;
+        }
+        catch (std::exception const& e)
+        {
+            if (file)
+                fclose(file);
+            std::cerr << "Failed to parse defaultObjectInjectionsFile " << path << ": " << e.what() << "\n";
+            return false;
+        }
+    }
+}
 
 namespace MMAP
 {
@@ -221,31 +303,27 @@ namespace MMAP
             _offmeshConnections.clear();
         }
 
-        // Injected object geometry: runtime-spawned game objects absent from the static world
-        // data (e.g. the Wintergrasp fortress structures), appended to every tile of their map.
+        // Injected object geometry: default-state world/spawned game objects absent from the
+        // static world data. Inline entries carry scripted overrides (e.g. Wintergrasp fortress
+        // structures); defaultObjectInjectionsFile carries DB-derived default-state spawns.
         _objectInjections.clear();
-        if (mmapsNode.contains("objectInjections") && mmapsNode["objectInjections"].is_sequence())
-        {
-            for (auto const& mapEntry : mmapsNode["objectInjections"])
-            {
-                if (!mapEntry.contains("mapId") || !mapEntry.contains("models") || !mapEntry["models"].is_sequence())
-                    continue;
+        if (mmapsNode.contains("objectInjections"))
+            ParseObjectInjections(mmapsNode["objectInjections"], _objectInjections);
 
-                uint32 mapId = mapEntry["mapId"].get_value<uint32>();
-                for (auto const& modelEntry : mapEntry["models"])
-                {
-                    ObjectInjection inj;
-                    inj.mapId = mapId;
-                    tryString(modelEntry, "name", inj.name);
-                    tryFloat(modelEntry, "x", inj.x);
-                    tryFloat(modelEntry, "y", inj.y);
-                    tryFloat(modelEntry, "z", inj.z);
-                    tryFloat(modelEntry, "o", inj.o);
-                    tryFloat(modelEntry, "scale", inj.scale);
-                    if (!inj.name.empty())
-                        _objectInjections.push_back(std::move(inj));
-                }
+        std::string defaultInjectionsFile;
+        tryString(mmapsNode, "defaultObjectInjectionsFile", defaultInjectionsFile);
+        if (!defaultInjectionsFile.empty())
+        {
+            std::filesystem::path path(defaultInjectionsFile);
+            if (path.is_relative())
+            {
+                std::filesystem::path configDir = std::filesystem::path(configFile).parent_path();
+                if (!configDir.empty())
+                    path = configDir / path;
             }
+
+            if (!LoadObjectInjectionsFile(path, _objectInjections))
+                return false;
         }
 
         _transportModels.clear();
@@ -267,6 +345,17 @@ namespace MMAP
         std::string dataDirPath;
         tryString(mmapsNode, "dataDir", dataDirPath);
         _dataDir = dataDirPath;
+
+        for (ObjectInjection const& injection : _objectInjections)
+        {
+            std::filesystem::path const modelPath = _dataDir / "vmaps" / (injection.name + ".vmo");
+            if (!std::filesystem::exists(modelPath))
+            {
+                std::cerr << "Injected object model not found: " << modelPath
+                          << " (map " << injection.mapId << ", model " << injection.name << ")\n";
+                return false;
+            }
+        }
 
         mmapsNode = mmapsNode["meshSettings"];
 

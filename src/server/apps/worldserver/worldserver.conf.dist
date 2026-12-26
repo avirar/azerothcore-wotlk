@@ -1578,10 +1578,24 @@ Pathfinder.TransportNavmesh = 0
 #                     into the live navmesh. Maps with this enabled get per-instance navmeshes
 #                     (instances/BGs no longer share the parent map navmesh). Transports continue
 #                     to use Pathfinder.TransportNavmesh. Requires restart to change map ownership.
+#                     Rebuilt tiles and static base geometry are cached in memory (bounded LRU).
 #        Default:     0 - (Disabled, existing query-time crossing/obstacle/overlay logic only)
 #                     1 - (Enabled, runtime dynamic world-tile rebuilds)
 #
 Pathfinder.DynamicNavmesh = 0
+
+#
+#    Pathfinder.DynamicNavmeshDiskCache
+#        Description: Persist completed runtime dynamic navmesh tiles to
+#                     mmaps/dynamic_cache/<map>/<tile>_<key>.mmtile so rebuilt state combinations
+#                     can be reused across restarts and map instances. Entries are keyed by the
+#                     source baked tile hash + live model snapshot; re-baking source mmaps or
+#                     changing the live model set invalidates them. Only used while
+#                     Pathfinder.DynamicNavmesh is enabled. Can be changed at runtime.
+#        Default:     0 - (Disabled, in-memory cache only)
+#                     1 - (Enabled, persistent disk tile cache)
+#
+Pathfinder.DynamicNavmeshDiskCache = 0
 
 #
 #    PreloadAllNonInstancedMapGrids

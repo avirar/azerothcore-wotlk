@@ -9,6 +9,13 @@ mmapsConfig:
   # and is also where the "mmaps" folder will be created or located.
   dataDir: "./"
 
+  # Default-state structural gameobject geometry (gameobject types 33 destructible buildings,
+  # 35 trapdoors, and type 0 doors/platforms whose collision model spans >= 4 yards), derived
+  # from the world database by acore-data scripts/mmaps_default_object_injections.py. These
+  # are baked alongside static vmaps so the default navmesh already has closed gates/walls/
+  # platforms; runtime dynamic tile rebuilds handle state changes away from the default.
+  defaultObjectInjectionsFile: "mmaps-default-gameobjects.yaml"
+
   # Off-mesh connections define manual navigation links that are not part of the generated navmesh.
   # They are used to connect two arbitrary points in the world where normal pathfinding cannot reach,
   # such as jumps, ropes, ladders, teleports, elevators, or special scripted movement paths.
@@ -27,7 +34,7 @@ mmapsConfig:
     - "562 31,20 (6234.474121 256.563721 11.063726) (6230.162598 251.681976 11.199670) 2.1"
     - "562 31,20 (6242.273926 266.697540 11.090456) (6246.688965 272.064819 11.235604) 2.1"
 
-  # Injected object geometry: runtime-spawned structures the baked world never saw.
+  # Extra injected object geometry: scripted/spawned structures the baked world never saw.
   # The Wintergrasp fortress pieces (WGGameObjectBuilding in BattlefieldWG.h, spawned
   # at battle start) get their client WMO geometry baked into the navmesh here, like
   # any static object. name = model file under the vmaps dir (GameObjectModels.dtree);

@@ -177,18 +177,20 @@ foreach(TOOL_NAME ${TOOLS_BUILD_LIST})
       if("${CMAKE_MAKE_PROGRAM}" MATCHES "MSBuild")
         add_custom_command(TARGET ${TOOL_PROJECT_NAME}
           POST_BUILD
-          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SOURCE_TOOL_PATH}/mmaps-config.yaml" "${CMAKE_BINARY_DIR}/bin/$(ConfigurationName)/mmaps-config.yaml")
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SOURCE_TOOL_PATH}/mmaps-config.yaml" "${CMAKE_BINARY_DIR}/bin/$(ConfigurationName)/mmaps-config.yaml"
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SOURCE_TOOL_PATH}/mmaps-default-gameobjects.yaml" "${CMAKE_BINARY_DIR}/bin/$(ConfigurationName)/mmaps-default-gameobjects.yaml")
       elseif(MINGW)
         add_custom_command(TARGET ${TOOL_PROJECT_NAME}
           POST_BUILD
-          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SOURCE_TOOL_PATH}/mmaps-config.yaml" "${CMAKE_BINARY_DIR}/bin/mmaps-config.yaml")
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SOURCE_TOOL_PATH}/mmaps-config.yaml" "${CMAKE_BINARY_DIR}/bin/mmaps-config.yaml"
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SOURCE_TOOL_PATH}/mmaps-default-gameobjects.yaml" "${CMAKE_BINARY_DIR}/bin/mmaps-default-gameobjects.yaml")
       endif()
     endif()
 
     if (UNIX)
-      install(FILES ${SOURCE_TOOL_PATH}/mmaps-config.yaml DESTINATION bin)
+      install(FILES ${SOURCE_TOOL_PATH}/mmaps-config.yaml ${SOURCE_TOOL_PATH}/mmaps-default-gameobjects.yaml DESTINATION bin)
     elseif (WIN32)
-      install(FILES ${SOURCE_TOOL_PATH}/mmaps-config.yaml DESTINATION "${CMAKE_INSTALL_PREFIX}")
+      install(FILES ${SOURCE_TOOL_PATH}/mmaps-config.yaml ${SOURCE_TOOL_PATH}/mmaps-default-gameobjects.yaml DESTINATION "${CMAKE_INSTALL_PREFIX}")
     endif()
   endif()
 endforeach()

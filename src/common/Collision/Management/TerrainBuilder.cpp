@@ -16,16 +16,18 @@
  */
 
 #include "TerrainBuilder.h"
+
 #include "MapDefines.h"
 #include "MapTree.h"
 #include "ModelInstance.h"
+#include "StringFormat.h"
 #include "VMapMgr2.h"
 #include "WorldModelStore.h"
-#include <filesystem>
-#include <vector>
-#include <map>
 
-#include "StringFormat.h"
+#include <algorithm>
+#include <filesystem>
+#include <map>
+#include <vector>
 
 using namespace VMAP;
 
@@ -828,10 +830,11 @@ namespace MMAP
             }
         } while (false);
 
-        // Injected object geometry: runtime-spawned game objects (e.g. the Wintergrasp
-        // fortress walls/towers/gates) that the static vmap world never contained. Every
-        // entry for this map is appended to this tile's mesh data; Recast clips to the tile
-        // bounds while rasterizing, so each built tile receives the structures it covers.
+        // Injected object geometry: default-state world/spawned game objects that the static
+        // vmap world never contained (e.g. WG fortress walls, gates, platforms). Only entries
+        // overlapping this tile are transformed and appended; Recast clips to the tile bounds
+        // while rasterizing. Note loadVMap's tileX/tileY match the vmap tile args (swapped vs
+        // buildTile's recast args): tileX corresponds to world X and tileY to world Y bounds.
         // Prior-art credit: baking destructible/path-only WMO geometry into mmaps and the
         // runtime tile-rebuild counterpart come from TrinityCore master (GPLv2):
         // MOD_PATH_ONLY / LoadPathOnlyModels and DynamicMMapTileBuilder (Shauren,
@@ -839,22 +842,40 @@ namespace MMAP
         // AzerothCore code.
         if (injectObjects)
         {
+            float const tileXMax = (32.0f - float(tileX)) * GRID_SIZE;
+            float const tileXMin = tileXMax - GRID_SIZE;
+            float const tileYMax = (32.0f - float(tileY)) * GRID_SIZE;
+            float const tileYMin = tileYMax - GRID_SIZE;
+            float const candidateMargin = GRID_SIZE * 2.0f;
+
             for (auto const& inj : m_objectInjections)
             {
                 if (inj.mapId != mapID)
+                    continue;
+
+                // Cheap position prefilter before loading the model; exact transformed-vertex
+                // bounds below decide whether the model actually overlaps this tile.
+                if (inj.x < tileXMin - candidateMargin || inj.x > tileXMax + candidateMargin ||
+                    inj.y < tileYMin - candidateMargin || inj.y > tileYMax + candidateMargin)
                     continue;
 
                 auto worldModel = sWorldModelStore->AcquireModelInstance(m_vmapsPath + "/", inj.name,
                     inj.name.find(".m2") != std::string::npos ? VMAP::ModelFlags::MOD_M2 : VMAP::ModelFlags::MOD_WORLDSPAWN);
                 if (!worldModel)
                 {
-                    printf("WARNING: injected object model '%s' not found under '%s' - skipped\n",
+                    printf("ERROR: injected object model '%s' not found under '%s'\n",
                            inj.name.c_str(), m_vmapsPath.c_str());
                     continue;
                 }
 
                 std::vector<GroupModel> groupModels;
                 worldModel->GetGroupModels(groupModels);
+                if (groupModels.empty())
+                {
+                    printf("ERROR: injected object model '%s' has no geometry under '%s'\n",
+                           inj.name.c_str(), m_vmapsPath.c_str());
+                    continue;
+                }
 
                 // Recast/detour tile space is (worldY, altitude, worldX): the server queries paths
                 // with {y, z, x} (PathGenerator::BuildPolyPath) and loads tiles untransformed.
@@ -873,6 +894,25 @@ namespace MMAP
 
                     std::vector<G3D::Vector3> transformedVertices;
                     transform(tempVertices, transformedVertices, inj.scale, rotation, position);
+
+                    if (transformedVertices.empty())
+                        continue;
+
+                    float modelMinX = transformedVertices.front().x;
+                    float modelMaxX = modelMinX;
+                    float modelMinY = transformedVertices.front().y;
+                    float modelMaxY = modelMinY;
+                    for (G3D::Vector3 const& vertex : transformedVertices)
+                    {
+                        modelMinX = std::min(modelMinX, vertex.x);
+                        modelMaxX = std::max(modelMaxX, vertex.x);
+                        modelMinY = std::min(modelMinY, vertex.y);
+                        modelMaxY = std::max(modelMaxY, vertex.y);
+                    }
+
+                    if (modelMaxX < tileXMin || modelMinX > tileXMax ||
+                        modelMaxY < tileYMin || modelMinY > tileYMax)
+                        continue;
 
                     int offset = meshData.solidVerts.size() / 3;
                     copyVertices(transformedVertices, meshData.solidVerts);
