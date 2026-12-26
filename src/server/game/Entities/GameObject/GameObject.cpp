@@ -2909,6 +2909,9 @@ void GameObject::SaveStateToDB()
 
 void GameObject::SetDisplayId(uint32 displayid)
 {
+    if (GetDisplayId() == displayid && m_model)
+        return;
+
     SetUInt32Value(GAMEOBJECT_DISPLAYID, displayid);
     UpdateModel();
 }
