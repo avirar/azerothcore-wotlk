@@ -26,6 +26,7 @@
 #include "SharedDefines.h"
 #include <G3D/Vector3.h>
 
+class Transport;
 class Unit;
 class WorldObject;
 
@@ -191,6 +192,7 @@ class PathGenerator
         [[nodiscard]] bool HaveTile(G3D::Vector3 const& p) const;
 
         void BuildPolyPath(G3D::Vector3 const& startPos, G3D::Vector3 const& endPos);
+        bool TryTransportPath(Transport* transport, G3D::Vector3 const& startPos, G3D::Vector3 const& endPos);
         void BuildPointPath(float const* startPoint, float const* endPoint);
         void BuildShortcut();
         bool TryDynamicCrossing(G3D::Vector3 const& startPos, G3D::Vector3 const& endPos);

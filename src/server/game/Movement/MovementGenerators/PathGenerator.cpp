@@ -30,6 +30,8 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "Timer.h"
+#include "Transport.h"
+#include "TransportNavMesh.h"
 #include "World.h"
 #include "WorldSession.h"
 
@@ -232,6 +234,15 @@ bool PathGenerator::CalculatePath(float x, float y, float z, float destX, float 
 
     _forceDestination = forceDest;
     _pathTypeBeforeForceDest = 0;
+
+    if (sWorld->getBoolConfig(CONFIG_PATHFINDER_TRANSPORT_NAVMESH) && !_useRaycast)
+    {
+        if (Transport* transport = _source->GetTransport())
+        {
+            if (TryTransportPath(transport, start, dest))
+                return true;
+        }
+    }
 
     // make sure navMesh works - we can run on map w/o mmap
     // check if the start and end point have a .mmtile loaded (can we pass via not loaded tile on the way?)
@@ -850,6 +861,90 @@ void PathGenerator::BuildPolyPath(G3D::Vector3 const& startPos, G3D::Vector3 con
     BuildPointPath(startPoint, endPoint);
 }
 
+bool PathGenerator::TryTransportPath(Transport* transport, G3D::Vector3 const& startPos, G3D::Vector3 const& endPos)
+{
+    dtNavMeshQuery const* query = TransportNavMeshMgr::instance()->GetQuery(transport->GetDisplayId());
+    if (!query)
+        return false;
+
+    float localStart[3] = { startPos.x, startPos.y, startPos.z };
+    float localEnd[3] = { endPos.x, endPos.y, endPos.z };
+    transport->CalculatePassengerOffset(localStart[0], localStart[1], localStart[2]);
+    transport->CalculatePassengerOffset(localEnd[0], localEnd[1], localEnd[2]);
+
+    float startPoint[VERTEX_SIZE] = { localStart[1], localStart[2], localStart[0] };
+    float endPoint[VERTEX_SIZE] = { localEnd[1], localEnd[2], localEnd[0] };
+    float extents[VERTEX_SIZE] = { 3.0f, 5.0f, 3.0f };
+    float closestStart[VERTEX_SIZE] = {};
+    float closestEnd[VERTEX_SIZE] = {};
+    dtPolyRef startPoly = INVALID_POLYREF;
+    dtPolyRef endPoly = INVALID_POLYREF;
+    if (dtStatusFailed(query->findNearestPoly(startPoint, extents, &_filter, &startPoly, closestStart)) ||
+        startPoly == INVALID_POLYREF)
+        return false;
+    if (dtStatusFailed(query->findNearestPoly(endPoint, extents, &_filter, &endPoly, closestEnd)) ||
+        endPoly == INVALID_POLYREF)
+        return false;
+
+    dtNavMesh const* const savedNavMesh = _navMesh;
+    dtNavMeshQuery const* const savedQuery = _navMeshQuery;
+    _navMesh = query->getAttachedNavMesh();
+    _navMeshQuery = query;
+    _polyLength = 0;
+    _filter.ClearBlockedPolys();
+
+    dtStatus const findStatus = query->findPath(startPoly, endPoly, closestStart, closestEnd, &_filter,
+        _pathPolyRefs, (int*)&_polyLength, MAX_PATH_LENGTH);
+
+    float pathPoints[MAX_POINT_PATH_LENGTH * VERTEX_SIZE];
+    uint32 pointCount = 0;
+    bool built = false;
+    if (!dtStatusFailed(findStatus) && _polyLength)
+    {
+        bool const incomplete = _pathPolyRefs[_polyLength - 1] != endPoly;
+        dtStatus pointStatus;
+        if (_useStraightPath)
+        {
+            pointStatus = query->findStraightPath(closestStart, closestEnd, _pathPolyRefs, _polyLength,
+                pathPoints, nullptr, nullptr, (int*)&pointCount, _pointPathLimit);
+        }
+        else
+        {
+            pointStatus = FindSmoothPath(closestStart, closestEnd, _pathPolyRefs, _polyLength,
+                pathPoints, (int*)&pointCount, _pointPathLimit);
+        }
+
+        if (_polyLength == 1 && pointCount == 1 && !(pointStatus & DT_SLOPE_TOO_STEEP))
+        {
+            dtVcopy(&pathPoints[VERTEX_SIZE], closestEnd);
+            ++pointCount;
+        }
+
+        if (pointCount >= 2 && !dtStatusFailed(pointStatus))
+        {
+            _pathPoints.resize(pointCount);
+            for (uint32 i = 0; i < pointCount; ++i)
+            {
+                float x = pathPoints[i * VERTEX_SIZE + 2];
+                float y = pathPoints[i * VERTEX_SIZE + 0];
+                float z = pathPoints[i * VERTEX_SIZE + 1];
+                transport->CalculatePassengerPosition(x, y, z);
+                _pathPoints[i] = G3D::Vector3(x, y, z);
+            }
+
+            _type = incomplete ? PathType(PATHFIND_INCOMPLETE) : PathType(PATHFIND_NORMAL);
+            SetActualEndPosition(_pathPoints.back());
+            built = true;
+        }
+    }
+
+    _navMesh = savedNavMesh;
+    _navMeshQuery = savedQuery;
+    _polyLength = 0;
+    memset(_pathPolyRefs, 0, sizeof(_pathPolyRefs));
+    return built;
+}
+
 void PathGenerator::BuildPointPath(float const* startPoint, float const* endPoint)
 {
     float pathPoints[MAX_POINT_PATH_LENGTH * VERTEX_SIZE];
@@ -1237,6 +1332,11 @@ bool PathGenerator::HandleDynamicObstacles(uint32 mode)
     float const halfBody = _source->GetCollisionHeight() * 0.5f;
     uint32 const phasemask = _source->GetPhaseMask();
 
+    // Wintergrasp structures are baked into the static navmesh tiles; their own type-33
+    // dynamic models must not be treated as obstacles on routes that already use that bake
+    // (overlay patches cover their damaged/destroyed crossings).
+    auto const* const wg = dynamic_cast<BattlefieldWG const*>(sBattlefieldMgr->GetZoneScript(_source->GetZoneId()));
+
     struct ObstacleHit
     {
         bool Found = false;
@@ -1262,6 +1362,9 @@ bool PathGenerator::HandleDynamicObstacles(uint32 mode)
                 continue;
 
             uint32 const entry = hitModel->GetOwnerEntry();
+            if (wg && wg->GetBuildingStateByEntry(entry) != BATTLEFIELD_WG_OBJECTSTATE_NONE)
+                continue;
+
             GameObjectTemplate const* tmpl = entry ? sObjectMgr->GetGameObjectTemplate(entry) : nullptr;
             if (tmpl && tmpl->type != OBSTACLE_BLOCKING_TYPE_DOOR && tmpl->type != OBSTACLE_BLOCKING_TYPE_DESTRUCTIBLE)
             {

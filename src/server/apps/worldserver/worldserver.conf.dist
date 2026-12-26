@@ -1555,6 +1555,20 @@ Pathfinder.DynamicObstacles = 0
 Pathfinder.NavmeshOverlay = 0
 
 #
+#    Pathfinder.TransportNavmesh
+#        Description: When a unit is standing on a transport (boat, zeppelin, lift, gunship,
+#                     tram) use its per-displayId transport-local navmesh (mmaps/go%04u.mmtile,
+#                     built by mmaps_generator --transports or during a full mmaps run) instead
+#                     of the legacy straight-line transport shortcut. Falls back to the legacy
+#                     shortcut when no transport navmesh exists for that displayId. Units not
+#                     on a transport are unaffected. Requires regenerated transport model files
+#                     matching the current generator version.
+#        Default:     0 - (Disabled, transport passengers use straight-line splines)
+#                     1 - (Enabled)
+#
+Pathfinder.TransportNavmesh = 0
+
+#
 #    PreloadAllNonInstancedMapGrids
 #        Description: Preload all grids on all non-instanced maps. This will take a great amount
 #                     of additional RAM (ca. 9 GB) and causes the server to take longer to start,
