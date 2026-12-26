@@ -63,6 +63,7 @@ bool handleArgs(int argc, char** argv,
                 int& tileY,
                 std::string& configFilePath,
                 bool& silent,
+                bool& transportsOnly,
                 char*& file,
                 unsigned int& threads)
 {
@@ -119,6 +120,10 @@ bool handleArgs(int argc, char** argv,
         {
             silent = true;
         }
+        else if (strcmp(argv[i], "--transports") == 0)
+        {
+            transportsOnly = true;
+        }
         else
         {
             int map = atoi(argv[i]);
@@ -165,10 +170,11 @@ int main(int argc, char** argv)
     int mapnum = -1;
     int tileX = -1, tileY = -1;
     bool silent = false;
+    bool transportsOnly = false;
     char* file = nullptr;
     std::string configFilePath = "mmaps-config.yaml";
     bool validParam = handleArgs(argc, argv, mapnum,
-                                 tileX, tileY, configFilePath, silent, file, threads);
+                                 tileX, tileY, configFilePath, silent, transportsOnly, file, threads);
 
     if (!validParam)
         return silent ? -1 : finish("You have specified invalid parameters", -1);
@@ -197,12 +203,17 @@ int main(int argc, char** argv)
     uint32 start = getMSTime();
     if (file)
         builder.buildMeshFromFile(file);
+    else if (transportsOnly)
+        builder.buildTransportModels();
     else if (tileX > -1 && tileY > -1 && mapnum >= 0)
         builder.buildSingleTile(mapnum, tileX, tileY);
     else if (mapnum >= 0)
         builder.buildMaps(uint32(mapnum));
     else
+    {
         builder.buildMaps({});
+        builder.buildTransportModels();
+    }
 
     if (!silent)
         printf("Finished. MMAPS were built in %s\n", secsToTimeString(GetMSTimeDiffToNow(start) / 1000).c_str());

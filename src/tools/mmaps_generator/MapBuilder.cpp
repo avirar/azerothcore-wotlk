@@ -27,6 +27,7 @@
 #include "PathCommon.h"
 #include "StringFormat.h"
 #include "VMapMgr2.h"
+#include "WorldModelStore.h"
 
 namespace MMAP
 {
@@ -392,6 +393,204 @@ namespace MMAP
         TileBuilder tileBuilder = TileBuilder(this, m_skipLiquid, m_debugOutput);
         tileBuilder.buildMoveMapTile(mapId, tileX, tileY, data, bmin, bmax, navMesh);
         fclose(file);
+    }
+
+    /**************************************************************************/
+    // Per-displayId transport model navmeshes (mmaps/go%04u.mmtile). Prior-art credit: the
+    // transport-local navmesh approach for boats/zeppelins/lifts comes from cMaNGOS /
+    // vMaNGOS (GPLv2); this implementation uses AC's WorldModelStore and Recast pipeline.
+    void MapBuilder::buildTransportModels()
+    {
+        auto const& models = m_config->TransportModels();
+        if (models.empty())
+            return;
+
+        printf("Building %zu transport model navmeshes...\n", models.size());
+
+        ResolvedMeshConfig const cfg = m_config->GetGlobalMeshConfig();
+
+        for (TransportModel const& model : models)
+        {
+            printf("[Transport %04u] %s\n", model.displayId, model.name.c_str());
+
+            bool const isM2 = model.name.find(".m2") != std::string::npos;
+            uint32 const modelFlags = isM2 ? VMAP::ModelFlags::MOD_M2 : VMAP::ModelFlags::MOD_WORLDSPAWN;
+            auto worldModel = sWorldModelStore->AcquireModelInstance(m_config->VMapsPath() + "/", model.name, modelFlags);
+            if (!worldModel)
+            {
+                printf("  model not found, skipped\n");
+                continue;
+            }
+
+            MeshData meshData;
+            std::vector<GroupModel> groupModels;
+            worldModel->GetGroupModels(groupModels);
+            for (GroupModel& groupModel : groupModels)
+            {
+                std::vector<G3D::Vector3> tempVertices;
+                std::vector<MeshTriangle> tempTriangles;
+                WmoLiquid* liquid = nullptr;
+                groupModel.GetMeshData(tempVertices, tempTriangles, liquid);
+
+                int const offset = int(meshData.solidVerts.size() / 3);
+                TerrainBuilder::copyVertices(tempVertices, meshData.solidVerts);
+                TerrainBuilder::copyIndices(tempTriangles, meshData.solidTris, offset, isM2);
+            }
+
+            if (!meshData.solidVerts.size())
+            {
+                printf("  no solid vertices, skipped\n");
+                continue;
+            }
+
+            TerrainBuilder::cleanVertices(meshData.solidVerts, meshData.solidTris);
+
+            int const vertCount = int(meshData.solidVerts.size() / 3);
+            int const triCount = int(meshData.solidTris.size() / 3);
+            if (!vertCount || !triCount)
+            {
+                printf("  empty mesh, skipped\n");
+                continue;
+            }
+
+            float* tVerts = meshData.solidVerts.getCArray();
+            int* tTris = meshData.solidTris.getCArray();
+
+            float bmin[3], bmax[3];
+            rcCalcBounds(tVerts, vertCount, bmin, bmax);
+
+            rcConfig config = getRecastConfig(cfg, bmin, bmax);
+            config.borderSize = 0;
+            config.detailSampleDist = config.cs * 6.0f;
+            // Small transport models (lifts, carriages) span far fewer cells than a world
+            // map tile; the world-tile region thresholds would discard their whole deck.
+            config.minRegionArea = 60;
+            config.mergeRegionArea = 50;
+            rcCalcGridSize(config.bmin, config.bmax, config.cs, &config.width, &config.height);
+
+            Tile tile;
+            tile.solid = rcAllocHeightfield();
+            if (!tile.solid || !rcCreateHeightfield(m_rcContext, *tile.solid, config.width, config.height,
+                    config.bmin, config.bmax, config.cs, config.ch))
+            {
+                printf("  failed building heightfield, skipped\n");
+                continue;
+            }
+
+            unsigned char* triFlags = new unsigned char[triCount];
+            memset(triFlags, NAV_GROUND, triCount * sizeof(unsigned char));
+            rcClearUnwalkableTriangles(m_rcContext, config.walkableSlopeAngle, tVerts, vertCount, tTris, triCount, triFlags);
+            modAlmostUnwalkableTriangles(50.0f, tVerts, vertCount, tTris, triCount, triFlags);
+            rcRasterizeTriangles(m_rcContext, tVerts, vertCount, tTris, triFlags, triCount, *tile.solid, config.walkableClimb);
+            delete[] triFlags;
+
+            rcFilterLowHangingWalkableObstacles(m_rcContext, config.walkableClimb, *tile.solid);
+            rcFilterLedgeSpans(m_rcContext, config.walkableHeight, config.walkableClimb, *tile.solid);
+            rcFilterWalkableLowHeightSpans(m_rcContext, config.walkableHeight, *tile.solid);
+
+            tile.chf = rcAllocCompactHeightfield();
+            if (!tile.chf || !rcBuildCompactHeightfield(m_rcContext, config.walkableHeight, config.walkableClimb,
+                    *tile.solid, *tile.chf))
+            {
+                printf("  failed compacting heightfield, skipped\n");
+                continue;
+            }
+
+            if (!rcErodeWalkableArea(m_rcContext, config.walkableRadius, *tile.chf) ||
+                !rcBuildDistanceField(m_rcContext, *tile.chf) ||
+                !rcBuildRegions(m_rcContext, *tile.chf, config.borderSize, config.minRegionArea, config.mergeRegionArea))
+            {
+                printf("  failed building regions, skipped\n");
+                continue;
+            }
+
+            tile.cset = rcAllocContourSet();
+            if (!tile.cset || !rcBuildContours(m_rcContext, *tile.chf, config.maxSimplificationError, config.maxEdgeLen, *tile.cset))
+            {
+                printf("  failed building contours, skipped\n");
+                continue;
+            }
+
+            tile.pmesh = rcAllocPolyMesh();
+            if (!tile.pmesh || !rcBuildPolyMesh(m_rcContext, *tile.cset, config.maxVertsPerPoly, *tile.pmesh))
+            {
+                printf("  failed building polymesh, skipped\n");
+                continue;
+            }
+
+            tile.dmesh = rcAllocPolyMeshDetail();
+            if (!tile.dmesh || !rcBuildPolyMeshDetail(m_rcContext, *tile.pmesh, *tile.chf,
+                    config.detailSampleDist, config.detailSampleMaxError, *tile.dmesh))
+            {
+                printf("  failed building polymesh detail, skipped\n");
+                continue;
+            }
+
+            for (int i = 0; i < tile.pmesh->npolys; ++i)
+                if (tile.pmesh->areas[i] & RC_WALKABLE_AREA)
+                    tile.pmesh->flags[i] = tile.pmesh->areas[i];
+
+            dtNavMeshCreateParams params;
+            memset(&params, 0, sizeof(params));
+            params.verts = tile.pmesh->verts;
+            params.vertCount = tile.pmesh->nverts;
+            params.polys = tile.pmesh->polys;
+            params.polyAreas = tile.pmesh->areas;
+            params.polyFlags = tile.pmesh->flags;
+            params.polyCount = tile.pmesh->npolys;
+            params.nvp = tile.pmesh->nvp;
+            params.detailMeshes = tile.dmesh->meshes;
+            params.detailVerts = tile.dmesh->verts;
+            params.detailVertsCount = tile.dmesh->nverts;
+            params.detailTris = tile.dmesh->tris;
+            params.detailTriCount = tile.dmesh->ntris;
+            params.walkableHeight = cfg.baseUnitDim * config.walkableHeight;
+            params.walkableRadius = cfg.baseUnitDim * config.walkableRadius;
+            params.walkableClimb = cfg.baseUnitDim * config.walkableClimb;
+            rcVcopy(params.bmin, tile.pmesh->bmin);
+            rcVcopy(params.bmax, tile.pmesh->bmax);
+            params.cs = config.cs;
+            params.ch = config.ch;
+            params.tileX = 0;
+            params.tileY = 0;
+            params.tileLayer = 0;
+            params.buildBvTree = true;
+
+            if (!params.vertCount || !params.verts || !params.polyCount || !params.polys ||
+                !params.detailMeshes || !params.detailVerts || !params.detailTris)
+            {
+                printf("  no walkable polygons, skipped\n");
+                continue;
+            }
+
+            unsigned char* navData = nullptr;
+            int navDataSize = 0;
+            if (!dtCreateNavMeshData(&params, &navData, &navDataSize))
+            {
+                printf("  failed building navmesh data, skipped\n");
+                continue;
+            }
+
+            std::string const fileName = Acore::StringFormat("{}/go{:04}.mmtile", m_config->MMapsPath(), model.displayId);
+            FILE* file = fopen(fileName.c_str(), "wb");
+            if (!file)
+            {
+                printf("  failed opening %s for writing, skipped\n", fileName.c_str());
+                dtFree(navData);
+                continue;
+            }
+
+            MmapTileHeader header;
+            header.usesLiquids = false;
+            header.size = uint32(navDataSize);
+            header.recastConfig = cfg.toMMAPTileRecastConfig();
+            fwrite(&header, sizeof(MmapTileHeader), 1, file);
+            fwrite(navData, sizeof(unsigned char), navDataSize, file);
+            fclose(file);
+            dtFree(navData);
+
+            printf("  wrote %s (%u polys, %d bytes)\n", fileName.c_str(), params.polyCount, navDataSize);
+        }
     }
 
     /**************************************************************************/

@@ -71,6 +71,14 @@ namespace MMAP
         float scale = 1.0f;
     };
 
+    // A walkable transport/static-transport model baked in model-local coordinates into
+    // mmaps/go%04u.mmtile for transport-local pathing. Prior-art credit: per-displayId
+    // transport navmesh generation follows cMaNGOS / vMaNGOS (GPLv2).
+    struct TransportModel {
+        uint32 displayId = 0;
+        std::string name;   // model file name as listed in GameObjectModels.dtree
+    };
+
     class Config {
     public:
         static std::optional<Config> FromFile(std::string_view configFile);
@@ -78,6 +86,7 @@ namespace MMAP
         ~Config() = default;
 
         ResolvedMeshConfig GetConfigForTile(uint32 mapID, uint32 tileX, uint32 tileY) const;
+        ResolvedMeshConfig GetGlobalMeshConfig() const;
 
         bool ShouldSkipLiquid() const { return _skipLiquid; }
         bool ShouldSkipContinents() const { return _skipContinents; }
@@ -93,6 +102,7 @@ namespace MMAP
         std::vector<std::string> const& OffMeshConnections() const { return _offmeshConnections; }
 
         std::vector<ObjectInjection> const& ObjectInjections() const { return _objectInjections; }
+        std::vector<TransportModel> const& TransportModels() const { return _transportModels; }
 
     private:
         explicit Config();
@@ -176,6 +186,7 @@ namespace MMAP
 
         std::vector<std::string> _offmeshConnections;
         std::vector<ObjectInjection> _objectInjections;
+        std::vector<TransportModel> _transportModels;
     };
 }
 

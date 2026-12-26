@@ -72,6 +72,23 @@ namespace MMAP
     {
     }
 
+    ResolvedMeshConfig Config::GetGlobalMeshConfig() const
+    {
+        ResolvedMeshConfig config;
+        config.walkableSlopeAngle = _global.walkableSlopeAngle;
+        config.walkableRadius = _global.walkableRadius;
+        config.walkableHeight = _global.walkableHeight;
+        config.walkableClimb = _global.walkableClimb;
+        config.vertexPerMapEdge = _global.vertexPerMapEdge;
+        config.vertexPerTileEdge = _global.vertexPerTileEdge;
+        config.tilesPerMapEdge = _global.vertexPerMapEdge / _global.vertexPerTileEdge;
+        config.baseUnitDim = ComputeBaseUnitDim(_global.vertexPerMapEdge);
+        config.cellSizeHorizontal = config.baseUnitDim;
+        config.cellSizeVertical = config.baseUnitDim;
+        config.maxSimplificationError = _global.maxSimplificationError;
+        return config;
+    }
+
     ResolvedMeshConfig Config::GetConfigForTile(uint32 mapID, uint32 tileX, uint32 tileY) const
     {
         MapOverride const* mapOverride = nullptr;
@@ -228,6 +245,22 @@ namespace MMAP
                     if (!inj.name.empty())
                         _objectInjections.push_back(std::move(inj));
                 }
+            }
+        }
+
+        _transportModels.clear();
+        if (mmapsNode.contains("transportModels") && mmapsNode["transportModels"].is_sequence())
+        {
+            for (auto const& modelEntry : mmapsNode["transportModels"])
+            {
+                TransportModel model;
+                if (!modelEntry.contains("displayId"))
+                    continue;
+
+                model.displayId = modelEntry["displayId"].get_value<uint32>();
+                tryString(modelEntry, "name", model.name);
+                if (model.displayId && !model.name.empty())
+                    _transportModels.push_back(std::move(model));
             }
         }
 

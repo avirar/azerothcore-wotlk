@@ -136,6 +136,8 @@ namespace MMAP
 
         // builds list of maps, then builds all of mmap tiles (based on the skip settings)
         void buildMaps(Optional<uint32> mapID);
+        // builds per-displayId transport model navmeshes into mmaps/go%04u.mmtile
+        void buildTransportModels();
 
         Config const& getConfig() const { return *m_config; }
     private:
