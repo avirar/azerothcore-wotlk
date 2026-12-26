@@ -114,6 +114,11 @@ DynamicMapTree::~DynamicMapTree()
     delete impl;
 }
 
+void DynamicMapTree::getModelsInGrid(uint32 gx, uint32 gy, std::vector<GameObjectModel const*>& out)
+{
+    impl->getObjectsInCell(63 - int32(gx), 63 - int32(gy), out);
+}
+
 void DynamicMapTree::insert(GameObjectModel const& mdl)
 {
     impl->insert(mdl);

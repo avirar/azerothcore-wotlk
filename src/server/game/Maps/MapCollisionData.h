@@ -60,6 +60,7 @@ class MMapData
 
 public:
     dtNavMesh const* GetNavMesh() const { return _navMesh.get(); }
+    dtNavMesh* GetNavMeshMutable() { return _navMesh.get(); }
     dtNavMeshQuery const* GetNavMeshQuery();
 
 protected:
@@ -78,6 +79,7 @@ public:
 
     int LoadVMapTile(uint32 tileX, uint32 tileY);
     int LoadMMapTile(uint32 tileX, uint32 tileY);
+    [[nodiscard]] bool HasOwnNavMesh() const { return _hasOwnNavMesh; }
 
     DynamicVMapCollisionData& GetDynamicTree() { return _dynamicVMapData; }
     DynamicVMapCollisionData const& GetDynamicTree() const { return _dynamicVMapData; }
@@ -95,6 +97,7 @@ private:
     DynamicVMapCollisionData _dynamicVMapData;
     StaticVMapCollisionData _staticVMapData;
     MMapData _mmapData;
+    bool _hasOwnNavMesh = false;
 };
 
 #endif

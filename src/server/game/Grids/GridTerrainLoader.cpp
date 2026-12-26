@@ -15,6 +15,10 @@ void GridTerrainLoader::LoadTerrain()
         LoadVMap();
         LoadMMap();
     }
+    else if (_map->GetMapCollisionData().HasOwnNavMesh())
+    {
+        LoadMMap();
+    }
 }
 
 void GridTerrainLoader::LoadMap()

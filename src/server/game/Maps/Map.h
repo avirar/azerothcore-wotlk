@@ -71,6 +71,11 @@ class WorldSession;
 class SpawnedPoolData;
 class Vehicle;
 
+namespace MMAP
+{
+    class DynamicMMapTileBuilder;
+}
+
 enum WeatherState : uint32;
 
 namespace VMAP
@@ -405,6 +410,7 @@ public:
     void Balance() { _mapCollisionData.GetDynamicTree().balance(); }
     void RemoveGameObjectModel(GameObjectModel const& model) { _mapCollisionData.GetDynamicTree().remove(model); }
     void InsertGameObjectModel(GameObjectModel const& model) { _mapCollisionData.GetDynamicTree().insert(model); }
+    void RequestRebuildNavMeshOnGameObjectModelChange(GameObjectModel const& model);
     [[nodiscard]] bool ContainsGameObjectModel(GameObjectModel const& model) const { return _mapCollisionData.GetDynamicTree().contains(model);}
     [[nodiscard]] DynamicMapTree const& GetDynamicMapTree() const { return _mapCollisionData.GetDynamicTree(); }
     [[nodiscard]] float GetGameObjectFloor(uint32 phasemask, float x, float y, float z, float maxSearchDist = DEFAULT_HEIGHT_SEARCH) const
@@ -610,6 +616,7 @@ protected:
     MapGridManager _mapGridManager;
     MapEntry const* i_mapEntry;
     MapCollisionData _mapCollisionData;
+    std::unique_ptr<MMAP::DynamicMMapTileBuilder> _dynamicMMapTileBuilder;
     uint8 i_spawnMode;
     uint32 i_InstanceId;
     uint32 m_unloadTimer;

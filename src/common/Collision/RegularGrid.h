@@ -6,6 +6,7 @@
 #include <G3D/Table.h>
 
 #include "Errors.h"
+#include <vector>
 
 template <class Node>
 class NodeArray
@@ -160,6 +161,15 @@ public:
     {
         Cell c = Cell::ComputeCell(fx, fy);
         return getGrid(c.x, c.y);
+    }
+
+    void getObjectsInCell(int x, int y, std::vector<T const*>& out)
+    {
+        if (x < 0 || x >= CELL_NUMBER || y < 0 || y >= CELL_NUMBER)
+            return;
+
+        if (Node* node = nodes[x][y])
+            node->getObjects(out);
     }
 
     Node& getGrid(int x, int y)

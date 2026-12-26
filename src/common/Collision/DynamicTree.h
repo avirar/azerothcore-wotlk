@@ -20,6 +20,7 @@
 
 #include "Define.h"
 #include "Optional.h"
+#include <vector>
 
 namespace G3D
 {
@@ -62,6 +63,7 @@ public:
 
     [[nodiscard]] float getHeight(float x, float y, float z, float maxSearchDist, uint32 phasemask) const;
 
+    void getModelsInGrid(uint32 gx, uint32 gy, std::vector<GameObjectModel const*>& out);
     void insert(GameObjectModel const&);
     void remove(GameObjectModel const&);
     [[nodiscard]] bool contains(GameObjectModel const&) const;

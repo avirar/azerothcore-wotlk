@@ -31,22 +31,30 @@
 MapCollisionData::MapCollisionData(Map const& map, Map const* parentMap) :
     _map(map), _staticVMapData(map.GetId())
 {
+    bool const dynamicNavMesh = sWorld && sWorld->getBoolConfig(CONFIG_PATHFINDER_DYNAMIC_NAVMESH);
+
     if (parentMap)
     {
-        // If we have a parent map, point our static tree and mmap nav mesh to the parent maps
+        // If we have a parent map, point our static tree at the parent map. Dynamic-navmesh
+        // maps get their own per-instance dtNavMesh instead of sharing the parent's.
         _staticVMapData._staticTree = parentMap->GetMapCollisionData().GetStaticTreeSharedPtr();
-        _mmapData._navMesh = parentMap->GetMapCollisionData().GetMMapNavMeshSharedPtr();
+        if (!dynamicNavMesh)
+        {
+            _mmapData._navMesh = parentMap->GetMapCollisionData().GetMMapNavMeshSharedPtr();
+            return;
+        }
     }
     else
     {
-        // If we are a base map create a new static tree and mmap nav mesh
+        // If we are a base map create a new static tree
         std::string const mapFileName = VMAP::VMapMgr2::getMapFileName(map.GetId());
         std::shared_ptr<VMAP::StaticMapTree> newTree = std::make_shared<VMAP::StaticMapTree>(map.GetId(), (sWorld->GetDataPath() + "vmaps"));
         if (newTree->InitMap(mapFileName))
             _staticVMapData._staticTree = newTree;
-
-        _mmapData._navMesh = MMAP::MMapMgr::LoadNavMesh(map.GetId());
     }
+
+    _mmapData._navMesh = MMAP::MMapMgr::LoadNavMesh(map.GetId());
+    _hasOwnNavMesh = true;
 }
 
 int MapCollisionData::LoadVMapTile(uint32 tileX, uint32 tileY)

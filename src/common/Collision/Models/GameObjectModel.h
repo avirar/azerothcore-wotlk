@@ -64,6 +64,11 @@ public:
     ~GameObjectModel() = default;
 
     [[nodiscard]] G3D::Vector3 const& GetPosition() const { return iPos; }
+    [[nodiscard]] float GetScale() const { return iScale; }
+    [[nodiscard]] float GetOrientation() const { return owner ? owner->GetOrientation() : 0.0f; }
+    [[nodiscard]] bool IsTransport() const { return owner && owner->IsTransport(); }
+    [[nodiscard]] uint32 GetDisplayId() const { return owner ? owner->GetDisplayId() : 0; }
+    [[nodiscard]] std::shared_ptr<VMAP::WorldModel> const& GetWorldModel() const { return iModel; }
 
     /** Enables\disables collision. */
     void disable() { phasemask = 0; }
@@ -71,6 +76,8 @@ public:
 
     [[nodiscard]] bool isEnabled() const { return phasemask != 0; }
     [[nodiscard]] bool IsMapObject() const { return isWmo; }
+    void IncludeInNavMesh(bool include) { includeInNavMesh = include; }
+    [[nodiscard]] bool IsIncludedInNavMesh() const { return includeInNavMesh; }
 
     // Entry of the owning GameObject (0 when the owner provides none) - lets collision consumers
     // identify what blocked them, e.g. filtering by gameobject_template.type.
@@ -96,6 +103,7 @@ private:
     std::shared_ptr<VMAP::WorldModel> iModel;
     std::unique_ptr<GameObjectModelOwnerBase> owner;
     bool isWmo{false};
+    bool includeInNavMesh{false};
 };
 
 void LoadGameObjectModelList(std::string const& dataPath);

@@ -393,8 +393,13 @@ void GameObject::RemoveFromWorld()
         RemoveFromOwner();
 
         if (m_model)
+        {
+            if (sWorld->getBoolConfig(CONFIG_PATHFINDER_DYNAMIC_NAVMESH) && m_model->IsIncludedInNavMesh())
+                GetMap()->RequestRebuildNavMeshOnGameObjectModelChange(*m_model);
+
             if (GetMap()->ContainsGameObjectModel(*m_model))
                 GetMap()->RemoveGameObjectModel(*m_model);
+        }
 
         if (Transport* transport = GetTransport())
             transport->RemovePassenger(this, true);
@@ -2928,20 +2933,36 @@ void GameObject::EnableCollision(bool enable)
     if (enable && !sDisableMgr->IsDisabledFor(DISABLE_TYPE_GO_LOS, GetEntry(), nullptr))
         phaseMask = GetPhaseMask();
 
+    bool const wasEnabled = m_model->isEnabled();
     m_model->enable(phaseMask);
+
+    if (IsInWorld() && m_model->IsIncludedInNavMesh() && wasEnabled != m_model->isEnabled() &&
+        sWorld->getBoolConfig(CONFIG_PATHFINDER_DYNAMIC_NAVMESH))
+        GetMap()->RequestRebuildNavMeshOnGameObjectModelChange(*m_model);
 }
 
 void GameObject::UpdateModel()
 {
     if (!IsInWorld())
         return;
+
+    bool const dynamicNavMesh = sWorld->getBoolConfig(CONFIG_PATHFINDER_DYNAMIC_NAVMESH);
     if (m_model)
+    {
+        if (dynamicNavMesh && m_model->IsIncludedInNavMesh())
+            GetMap()->RequestRebuildNavMeshOnGameObjectModelChange(*m_model);
+
         if (GetMap()->ContainsGameObjectModel(*m_model))
             GetMap()->RemoveGameObjectModel(*m_model);
+    }
     delete m_model;
     m_model = CreateModel();
     if (m_model)
+    {
         GetMap()->InsertGameObjectModel(*m_model);
+        if (dynamicNavMesh && m_model->IsIncludedInNavMesh())
+            GetMap()->RequestRebuildNavMeshOnGameObjectModelChange(*m_model);
+    }
 }
 
 Player* GameObject::GetLootRecipient() const
@@ -3272,7 +3293,31 @@ private:
 
 GameObjectModel* GameObject::CreateModel()
 {
-    return GameObjectModel::Create(std::make_unique<GameObjectModelOwnerImpl>(this), sWorld->GetDataPath());
+    GameObjectModel* model = GameObjectModel::Create(std::make_unique<GameObjectModelOwnerImpl>(this), sWorld->GetDataPath());
+    if (!model)
+        return nullptr;
+
+    switch (GetGoType())
+    {
+        case GAMEOBJECT_TYPE_DOOR:
+        {
+            // Small doors are handled at query time by DynamicObstacles; rebuilding a
+            // whole navmesh tile for every city/instance door toggle is far too costly.
+            // Large doors cover gates and scripted platforms/floors/elevators.
+            G3D::Vector3 const size = model->GetBounds().high() - model->GetBounds().low();
+            if (std::max({ size.x, size.y, size.z }) >= 4.0f)
+                model->IncludeInNavMesh(true);
+            break;
+        }
+        case GAMEOBJECT_TYPE_DESTRUCTIBLE_BUILDING:
+        case GAMEOBJECT_TYPE_TRAPDOOR:
+            model->IncludeInNavMesh(true);
+            break;
+        default:
+            break;
+    }
+
+    return model;
 }
 
 bool GameObject::IsAtInteractDistance(Player const* player, SpellInfo const* spell) const

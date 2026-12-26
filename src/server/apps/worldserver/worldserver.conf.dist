@@ -1569,6 +1569,21 @@ Pathfinder.NavmeshOverlay = 0
 Pathfinder.TransportNavmesh = 0
 
 #
+#    Pathfinder.DynamicNavmesh
+#        Description: Enable runtime per-map dynamic navmesh tile rebuilds for world game objects
+#                     (doors, destructible buildings, trapdoors and scripted bridges/platforms
+#                     whose models are included in the navmesh). When a GO changes display model,
+#                     collision state or phase, affected world tiles are rebuilt off-thread from
+#                     terrain + static vmaps + the current enabled dynamic GO models and swapped
+#                     into the live navmesh. Maps with this enabled get per-instance navmeshes
+#                     (instances/BGs no longer share the parent map navmesh). Transports continue
+#                     to use Pathfinder.TransportNavmesh. Requires restart to change map ownership.
+#        Default:     0 - (Disabled, existing query-time crossing/obstacle/overlay logic only)
+#                     1 - (Enabled, runtime dynamic world-tile rebuilds)
+#
+Pathfinder.DynamicNavmesh = 0
+
+#
 #    PreloadAllNonInstancedMapGrids
 #        Description: Preload all grids on all non-instanced maps. This will take a great amount
 #                     of additional RAM (ca. 9 GB) and causes the server to take longer to start,

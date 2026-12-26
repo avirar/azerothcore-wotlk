@@ -22,6 +22,7 @@
 #include "G3D/Array.h"
 #include "G3D/Set.h"
 #include "G3D/Table.h"
+#include <vector>
 
 template<class T, class BoundsFunc = BoundsTrait<T>>
 class BIHWrap
@@ -109,6 +110,14 @@ public:
         //assert that m_obj2Idx has all the keys
 
         m_tree.build(m_objects, BoundsFunc::GetBounds2);
+    }
+
+    void getObjects(std::vector<T const*>& out)
+    {
+        balance();
+        for (int i = 0; i < m_objects.size(); ++i)
+            if (T const* obj = m_objects[i])
+                out.push_back(obj);
     }
 
     template<typename RayCallback>

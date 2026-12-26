@@ -26,6 +26,7 @@
 #include <boost/program_options/options_description.hpp>
 #include "Define.h"
 #include "MapDefines.h"
+#include "TerrainBuilder.h"
 
 namespace std
 {
@@ -55,20 +56,6 @@ namespace MMAP
         float maxSimplificationError;
 
         MmapTileRecastConfig toMMAPTileRecastConfig() const;
-    };
-
-    // Geometry of runtime-spawned game objects injected into the baked navmesh. The static
-    // world data never contained them (e.g. the Wintergrasp fortress structures BattlefieldWG
-    // spawns at battle start), so no tile of the baked mmap covers their surfaces. Each entry
-    // is appended to every tile built for its map; Recast clips to the tile bounds.
-    struct ObjectInjection {
-        uint32 mapId = 0;
-        std::string name;   // model file name as listed in GameObjectModels.dtree, e.g. "Wg_Wall01.wmo"
-        float x = 0.0f;     // world spawn position
-        float y = 0.0f;
-        float z = 0.0f;
-        float o = 0.0f;     // orientation, radians, yaw around Z - the server's GameObject convention
-        float scale = 1.0f;
     };
 
     // A walkable transport/static-transport model baked in model-local coordinates into

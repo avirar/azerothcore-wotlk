@@ -20,6 +20,7 @@
 #include "CellImpl.h"
 #include "Chat.h"
 #include "DisableMgr.h"
+#include "DynamicMMapTileBuilder.h"
 #include "DynamicTree.h"
 #include "GameTime.h"
 #include "Geometry.h"
@@ -86,8 +87,17 @@ Map::Map(uint32 id, uint32 InstanceId, uint8 SpawnMode, Map* _parent) :
 }
 
 // Hook called after map is created AND after added to map list
+void Map::RequestRebuildNavMeshOnGameObjectModelChange(GameObjectModel const& model)
+{
+    if (_dynamicMMapTileBuilder)
+        _dynamicMMapTileBuilder->RequestTileForModel(model);
+}
+
 void Map::OnCreateMap()
 {
+    if (sWorld->getBoolConfig(CONFIG_PATHFINDER_DYNAMIC_NAVMESH) && _mapCollisionData.HasOwnNavMesh())
+        _dynamicMMapTileBuilder = std::make_unique<MMAP::DynamicMMapTileBuilder>(this);
+
     // Instances load all grids by default (both base map and child maps)
     if (GetInstanceId())
         LoadAllGrids();
@@ -441,6 +451,8 @@ void Map::Update(const uint32 t_diff, const uint32 s_diff, bool  /*thread*/)
 {
     if (t_diff)
         _mapCollisionData.GetDynamicTree().update(t_diff);
+        if (_dynamicMMapTileBuilder)
+            _dynamicMMapTileBuilder->Update(t_diff);
 
     // Update world sessions and players
     for (m_mapRefIter = m_mapRefMgr.begin(); m_mapRefIter != m_mapRefMgr.end(); ++m_mapRefIter)

@@ -16,17 +16,18 @@
  */
 
 #include "TerrainBuilder.h"
-#include "MapBuilder.h"
 #include "MapDefines.h"
 #include "MapTree.h"
 #include "ModelInstance.h"
-#include "PathCommon.h"
 #include "VMapMgr2.h"
 #include "WorldModelStore.h"
+#include <filesystem>
 #include <vector>
 #include <map>
 
 #include "StringFormat.h"
+
+using namespace VMAP;
 
 // ******************************************
 // Map file format defines

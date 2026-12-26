@@ -681,6 +681,7 @@ void WorldConfig::BuildConfigCache()
         [](uint32 const& value) { return value <= 2; }, ">= 0 && <= 2");
     SetConfigValue<bool>(CONFIG_PATHFINDER_NAVMESH_OVERLAY, "Pathfinder.NavmeshOverlay", false, ConfigValueCache::Reloadable::Yes);
     SetConfigValue<bool>(CONFIG_PATHFINDER_TRANSPORT_NAVMESH, "Pathfinder.TransportNavmesh", false, ConfigValueCache::Reloadable::Yes);
+    SetConfigValue<bool>(CONFIG_PATHFINDER_DYNAMIC_NAVMESH, "Pathfinder.DynamicNavmesh", false, ConfigValueCache::Reloadable::Yes);
 
     SetConfigValue<bool>(CONFIG_CALCULATE_CREATURE_ZONE_AREA_DATA, "Calculate.Creature.Zone.Area.Data", false);
     SetConfigValue<bool>(CONFIG_CALCULATE_GAMEOBJECT_ZONE_AREA_DATA, "Calculate.Gameoject.Zone.Area.Data", false);

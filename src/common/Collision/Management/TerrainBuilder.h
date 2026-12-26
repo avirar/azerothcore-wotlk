@@ -18,7 +18,7 @@
 #ifndef _MMAP_TERRAIN_BUILDER_H
 #define _MMAP_TERRAIN_BUILDER_H
 
-#include "Config.h"
+#include "Define.h"
 #include "WorldModel.h"
 
 #include "G3D/Array.h"
@@ -27,6 +27,18 @@
 
 namespace MMAP
 {
+    // Geometry of runtime-spawned game objects injected into a generated map tile.
+    struct ObjectInjection
+    {
+        uint32 mapId = 0;
+        std::string name;   // model file name as listed in GameObjectModels.dtree, e.g. "Wg_Wall01.wmo"
+        float x = 0.0f;     // world spawn position
+        float y = 0.0f;
+        float z = 0.0f;
+        float o = 0.0f;     // orientation, radians, yaw around Z - the server's GameObject convention
+        float scale = 1.0f;
+    };
+
     enum Spot
     {
         TOP     = 1,
